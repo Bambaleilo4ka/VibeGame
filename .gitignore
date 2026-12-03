@@ -1,35 +1,5 @@
-
-.apt_generated
-build/
-.classpath
-/dist/
-.DS_Store.godot/
-### Eclipse ###
-.factorypath
-.idea/compiler.xml
-.idea/jarRepositories.xml
-.idea/libraries/
-.idea/modules.xml
+.godot/
+.idea/
+.claude/
 *.iml
-### IntelliJ IDEA ###
-*.ipr
-*.iws
-.kotlin
-### Mac OS ###
-!.mvn/wrapper/maven-wrapper.jar
-/nbbuild/
-/nbdist/
-/.nb-gradle/
-/nbproject/private/
-### NetBeans ###
-.project
-.settings
-.springBeans
-!**/src/main/**/build/
-!**/src/main/**/target/
-!**/src/test/**/build/
-!**/src/test/**/target/
-.sts4-cache
-target/
-.vscode/
-### VS Code ###
+.DS_Store
