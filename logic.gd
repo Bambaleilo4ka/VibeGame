@@ -57,6 +57,9 @@ var LEVELS := [
 const ARENA := 4  # index of the duel arena in LEVELS
 var duel: Node  # multiplayer duel controller (duel.gd), set up in main.gd
 var duel_mode := false  # chosen on the title screen: the hero select leads to the duel lobby instead of the adventure
+var titleSel := 0       # highlighted title button: 0 = level mode, 1 = duel arena
+func titleBtn(i: int) -> Dictionary:
+	return {"x": VW / 2.0 - 360.0 + i * 380.0, "y": 614.0, "w": 340.0, "h": 56.0}
 
 var sfx: Sfx
 var COLS := 92
@@ -1351,9 +1354,18 @@ func update(rdt: float) -> void:
 
 	if state == "title":
 		cam.x = 300 + sin(stateT * 0.08) * 250
-		if stateT > 0.4 and not pressed.is_empty():
-			duel_mode = hit(["KeyD"])  # D on the title screen = online duel, any other key = the adventure
-			nameInput = ""; state = "name"; stateT = 0.0
+		if stateT > 0.4:
+			if hit(["ArrowLeft", "KeyA", "ArrowUp", "KeyW"]) and titleSel != 0: titleSel = 0; sfx.play("pick")
+			if hit(["ArrowRight", "KeyD", "ArrowDown", "KeyS"]) and titleSel != 1: titleSel = 1; sfx.play("pick")
+			var go = hit(["Enter", "Space"])
+			if hit(["Mouse0"]):
+				for i in range(2):
+					var r = titleBtn(i)
+					if mouse.x > r.x and mouse.x < r.x + r.w and mouse.y > r.y and mouse.y < r.y + r.h:
+						titleSel = i; go = true
+			if go:
+				duel_mode = titleSel == 1  # level mode (adventure) or the online duel arena
+				nameInput = ""; state = "name"; stateT = 0.0; sfx.play("rest")
 		return
 	if state == "name":
 		cam.x = 300 + sin(stateT * 0.08) * 250

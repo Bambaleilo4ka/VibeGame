@@ -1408,7 +1408,14 @@ func render_frame() -> void:
 		for i in range(rows.size()):
 			txt(rows[i][0], VW / 2.0 - 256, 300 + i * 30, 18, "#e6c47a", "right"); txt(rows[i][1], VW / 2.0 - 230, 300 + i * 30, 18, "#d8ccb0", "left")
 		drawBoard(VW / 2.0 + 140, 280, 430, 10, -1)
-		if (Time.get_ticks_msec() / 700) % 2 == 1: txt("Drücke eine Taste   ·   D  Duell online", VW / 2.0, 668, 28, "#efe3c4", "center", 4)
+		var labels = ["LEVEL-MODUS", "DUELL-ARENA"]; var subs = ["Abenteuer allein", "online gegen einen Mitspieler"]
+		for i in range(2):
+			var r = titleBtn(i); var on = titleSel == i
+			ctx.fillStyle = "#e6c47a" if on else "#4a3d2a"; ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6)
+			ctx.fillStyle = rgba(18, 14, 24, 0.94) if on else rgba(10, 8, 14, 0.9); ctx.fillRect(r.x, r.y, r.w, r.h)
+			txt(labels[i], r.x + r.w / 2, r.y + 28, 26, "#efe3c4" if on else "#8a7a5a", "center", 3)
+			txt(subs[i], r.x + r.w / 2, r.y + 48, 14, "#b8a47a" if on else "#6f6658")
+		txt("← →  wählen      ENTER  los", VW / 2.0, 702, 15, "#8a8070", "center", 2)
 	elif state == "char":
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)
 		txt("Wähle deinen Wanderer", VW / 2.0, 92, 44, "#efe3c4", "center", 3)
