@@ -23,3 +23,8 @@ Files
 - `sfx.gd`    – synthesised sound effects (same tones as the Web Audio version)
 - Controls: E heals, Q uses the character ability (Kerzenritter: red-hot scythe, +30 % damage for 7 s; Tintling: ink blade, drops slow monsters by 40 %). 15 s cooldown, costs 70 % stamina. Tuning constants (`AB_*`, `HOT_MUL`, `INK_SLOW*`) sit at the top of `logic.gd`.
 - `main.gd`   – input + main loop. Debug flags after `--`: `--play=knight|tint --buff --level=N --x=COL --fuzz --god --shot=out.png --frames=N`
+
+Online duel (2 players)
+- Character select → `M`. One player presses `H` (host), the other `J` and types the host's IP (port 7777 UDP; `Ctrl+V` pastes). Everyone plays the hero they picked; first to 2 rounds wins, the host starts a rematch with Enter.
+- `duel.gd` – ENet connection, rounds, hit exchange. Each client simulates only its own fighter; the attacker decides a hit and sends it to the victim. Damage is scaled by `DUEL_DMG`.
+- Debug: `./run.sh -- --duel=host` and `./run.sh -- --duel=join --ip=127.0.0.1 --pname=Name --char=0|1` (also `--duelhp=N` to start rounds nearly dead).

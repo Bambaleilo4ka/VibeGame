@@ -52,7 +52,10 @@ var LEVELS := [
 	{"name": "Die Bibliothek", "theme": "biblio", "boss": "book", "cols": 172},
 	{"name": "Der Glockenturm", "theme": "glocke", "boss": "statue", "cols": 112},
 	{"name": "Die Lehrstunde", "theme": "krypta", "boss": "morgrim", "cols": 248},
+	{"name": "Die Arena", "theme": "krypta", "boss": "morgrim", "cols": 72},
 ]
+const ARENA := 4  # index of the duel arena in LEVELS
+var duel: Node  # multiplayer duel controller (duel.gd), set up in main.gd
 
 var sfx: Sfx
 var COLS := 92
@@ -200,6 +203,11 @@ func buildLevel(i: int) -> void:
 		fill(176, 15, COLS - 1, 17); put("S", 186, 14); put("f", 199, 10)
 		put("X", 238, 14); bits(112, 112, 14)
 		for tx in [10, 34, 52, 74, 96, 112, 132, 152, 164, 184, 196, 214, 228, 243]: put("t", tx, 9)
+	if i == ARENA:
+		fill(0, 15, COLS - 1, 17); put("P", 5, 14)
+		fill(12, 12, 17, 12); fill(54, 12, 59, 12); fill(32, 9, 39, 9)  # three platforms
+		put("o", 14, 11); put("o", 56, 11); put("o3", 35, 8)             # stars for the strong attack
+		for tx in [6, 20, 36, 52, 66]: put("t", tx, 9)
 	GATE_COL = 99999; BOSS_TX = 0
 	for e in ENTS:
 		if e.t == "G": GATE_COL = e.x; break
@@ -254,6 +262,7 @@ func newRun() -> void:
 	loadLevel(TUTORIAL)
 
 func chapterName(i: int) -> String:
+	if i == ARENA: return "DUELL"
 	return "PROLOG" if i == TUTORIAL else "KAPITEL " + ROMAN[i]
 func startChapterOne() -> void:
 	loadLevel(0); time = 0.0; deaths = 0; P.mana = 0; state = "play"; stateT = 0.0
@@ -341,7 +350,7 @@ func useSt(c, delay := 0.6) -> bool:
 	return true
 
 func damagePlayer(dmg, fromX) -> bool:
-	if P.inv > 0 or state != "play" or P.hp <= 0: return false
+	if P.inv > 0 or (state != "play" and state != "duel") or P.hp <= 0: return false
 	P.hp = maxf(minf(P.hp, 25.0) if level == TUTORIAL else 0.0, P.hp - dmg); P.ghostT = 0.7; P.inv = 0.75
 	var d = -1.0 if P.x + P.w / 2 < fromX else 1.0
 	if P.act != null and P.act.type == "charge":
@@ -356,6 +365,8 @@ func damagePlayer(dmg, fromX) -> bool:
 	if P.hp <= 0: die()
 	return true
 func die() -> void:
+	if state == "duel":
+		duel.local_died(); return
 	state = "dead"; stateT = 0.0; deaths += 1; sfx.play("die")
 	timeScale = 1.0
 func respawn() -> void:
@@ -368,6 +379,8 @@ func respawn() -> void:
 	state = "play"; stateT = 0.0; cam.x = clampf(P.x - VW / 2.0, 0, COLS * T - VW)
 
 func hitEnemy(e, dmg, poiseDmg, dir) -> void:
+	if e.get("duel", false):  # the other duellist: the hit is decided here and sent over the network
+		duel.hit_opponent(dmg, poiseDmg, dir); return
 	e.hp -= dmg; e.flash = 0.12; e.barT = 4.0; e.poise -= poiseDmg
 	e.dmgNum.append({"v": dmg, "t": 1.2})
 	var cx = e.x + e.w / 2; var cy = e.y + e.h / 2
@@ -651,6 +664,7 @@ func castFire(act) -> void:
 		var p = o + dir * (act.reach - 45.0 + i * 90.0)
 		blasts.append({"p": p, "delay": i * 0.08, "t": 0.6, "r": 72.0, "hit": hit_ids, "done": false, "dmg": roundi(50 * CH().dmgMul * hotMul()), "side": P.face})
 	flashT = maxf(flashT, 0.18); shake = maxf(shake, 13); sfx.play("fire")
+	if state == "duel": duel.send_cast("fire", blasts.slice(blasts.size() - 3).map(func(b): return b.p), P.face)
 
 func updateBlasts(dt) -> void:
 	for f in blasts:
@@ -676,7 +690,7 @@ func updateBlasts(dt) -> void:
 	# burning foes keep taking damage for two seconds
 	var all = enemies + [boss] if not bossDead else enemies
 	for e in all:
-		if e.dead or e.burn <= 0: continue
+		if e.dead or e.burn <= 0 or e.get("duel", false): continue
 		e.burn -= dt; e.burnT -= dt
 		if e.burnT <= 0:
 			e.burnT = 0.4; e.hp -= 7; e.barT = 3.0; e.dmgNum.append({"v": 7, "t": 1.0})
@@ -693,6 +707,7 @@ func castInkStroke(act) -> void:
 	strokes.append({"o": Vector2(s.x, s.y) + dir * 26.0, "dir": dir, "len": 0.0, "max": 640.0, "t": 0.75, "hit": {}, "count": 0, "seed": randi() % 997,
 		"dmg": 52 * CH().dmgMul, "side": P.face, "done": false})
 	flashT = maxf(flashT, 0.08); shake = maxf(shake, 8); sfx.play("ink")
+	if state == "duel": duel.send_cast("ink", [strokes[strokes.size() - 1].o, dir], P.face)
 
 func updateStrokes(dt) -> void:
 	for k in strokes:
@@ -1354,6 +1369,8 @@ func update(rdt: float) -> void:
 			charIdx = (charIdx + 1) % CHARS.size(); sfx.play("pick")
 		if hit(["Escape"]):
 			nameInput = playerName; state = "name"; stateT = 0.0; return
+		if hit(["KeyM"]):
+			duel.open_menu(); return
 		var go = hit(["Enter", "Space"])
 		if hit(["Mouse0"]):
 			for i in range(CHARS.size()):
@@ -1365,6 +1382,8 @@ func update(rdt: float) -> void:
 		if go:
 			newRun(); state = "play"; stateT = 0.0; sfx.play("rest")
 		return
+	if state.begins_with("duel"):
+		duel.update(rdt, dt); return
 	if state == "win":
 		if (stateT > 1.5 and not pressed.is_empty()) or stateT > 40:
 			state = "title"; stateT = 0.0

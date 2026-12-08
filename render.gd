@@ -1000,7 +1000,7 @@ func hud() -> void:
 	abilityIcon(tx + 12 + P.maxFlasks * 26 + 44, sy + 30)
 	parchment(VW - 214, 16, 190, 58, 5)
 	inkTxt(playerName, VW - 119, 36, 19, INK, "center", 1)
-	inkTxt("Prolog" if level == TUTORIAL else "%s  ·  Kapitel %s" % [fmt(time), ROMAN[level]], VW - 119, 58, 15, "#5a4632")
+	inkTxt("Prolog" if level == TUTORIAL else ("Duell  ·  Runde %d" % duel.roundNo if level == ARENA else "%s  ·  Kapitel %s" % [fmt(time), ROMAN[level]]), VW - 119, 58, 15, "#5a4632")
 	drawCharges(122.0, 104.0)
 	if not bossDead and boss.st != "dormant":
 		var w = 720.0; var bx = (VW - w) / 2; var by = VH - 52.0; var k = clampf(boss.hp / boss.maxHp, 0, 1)
@@ -1315,9 +1315,11 @@ func render_frame() -> void:
 	for b in pickups: drawPickup(b)
 	ctx.tint = slowTint(boss); drawBoss(boss)
 	for e in enemies:
+		if e.get("duel", false): continue  # the other duellist is drawn as a player below
 		ctx.tint = slowTint(e); drawEnemy(e)
 	ctx.tint = Color.WHITE
 	drawPlayer()
+	if state.begins_with("duel_") or state == "duel": duel.draw_opponent()
 	drawShots()
 	drawInk()
 	var it = ctx._item()
@@ -1330,6 +1332,7 @@ func render_frame() -> void:
 
 	lights_n = 0; lights_arr.clear(); lights_col.clear()
 	addlight(P.x + P.w / 2 - cam.x, P.y + 10, 400.0, 0.95, null)
+	if state.begins_with("duel"): duel.add_lights()
 	for t in torches:
 		var fl = sin(stateT * 13 + t.ph) * 12 + sin(stateT * 5 + t.ph) * 8
 		addlight(t.x - cam.x, t.y - 8, 300 + fl, 1.0, rgba(255, 140, 50, 0.34))
@@ -1379,7 +1382,9 @@ func render_frame() -> void:
 		ctx.fillStyle = rgba(255, 242, 220, flashT * 0.45); ctx.fillRect(0, 0, VW, VH)
 	if not "nograin" in dbg: ctx.tiled(grain_tex.get_rid(), Rect2(-256 + rnd(0, 256), -256 + rnd(0, 256), VW + 512, VH + 512), Color(1, 1, 1, 0.04))
 
-	if state == "play":
+	if state.begins_with("duel"):
+		duel.draw_ui()
+	elif state == "play":
 		drawSigns()
 		playerMsg(); hud()
 		if bannerT > 0: drawBanner(bannerText, bannerCol, clampf(minf(bannerT, 3.2 - bannerT) * 2, 0, 1))
@@ -1408,7 +1413,7 @@ func render_frame() -> void:
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)
 		txt("Wähle deinen Wanderer", VW / 2.0, 92, 44, "#efe3c4", "center", 3)
 		for i in range(CHARS.size()): drawCharCard(i)
-		txt("← →  wählen      ENTER  starten      ESC  zurück", VW / 2.0, 640, 21, "#b8a47a", "center", 2)
+		txt("← →  wählen      ENTER  starten      M  Duell (online)      ESC  zurück", VW / 2.0, 640, 21, "#b8a47a", "center", 2)
 		txt("Klick auf eine Karte wählt sie – nochmal klicken startet", VW / 2.0, 676, 16, "#8a8070")
 	elif state == "name":
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)

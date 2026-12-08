@@ -18,6 +18,10 @@ func _ready() -> void:
 	fit_view()
 	sfx = Sfx.new()
 	add_child(sfx)
+	duel = TDuel.new()
+	duel.name = "Duel"  # same node path on both machines, so the RPCs find each other
+	duel.g = self
+	add_child(duel)
 	if args.has("fps"): print("sfx ms ", Time.get_ticks_msec() - t0)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
 	setup_render()
@@ -40,6 +44,9 @@ func _ready() -> void:
 	if args.has("hold"): hold = args.hold.split(",")
 	if args.has("stars"): P.mana = maxCharges()  # debug: start with full charges
 	if args.has("chars"): state = "char"; stateT = 1.0  # debug: character select screen
+	if args.has("duel"):  # debug: --duel=host|join [--ip=A.B.C.D] [--pname=Name] [--char=0|1]
+		playerName = args.get("pname", "Spieler"); charIdx = int(args.get("char", "0"))
+		duel.auto(args.duel, args.get("ip", "127.0.0.1"))
 
 # height is always 720 logical pixels; wider windows simply see more of the world (no side bars up to 5:1).
 # Checked every frame: a resize signal alone is not reliable on every window system.
@@ -116,6 +123,10 @@ func _input(event: InputEvent) -> void:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			return
 		idle = 0.0
+		if state == "duel_ip":  # typing the host's address
+			duel.key_input(event)
+			get_viewport().set_input_as_handled()
+			return
 		if event.pressed and state == "name":
 			if event.echo and event.keycode != KEY_BACKSPACE: return
 			if event.keycode == KEY_BACKSPACE: nameInput = nameInput.substr(0, nameInput.length() - 1)
