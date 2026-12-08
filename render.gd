@@ -1408,12 +1408,12 @@ func render_frame() -> void:
 		for i in range(rows.size()):
 			txt(rows[i][0], VW / 2.0 - 256, 300 + i * 30, 18, "#e6c47a", "right"); txt(rows[i][1], VW / 2.0 - 230, 300 + i * 30, 18, "#d8ccb0", "left")
 		drawBoard(VW / 2.0 + 140, 280, 430, 10, -1)
-		if (Time.get_ticks_msec() / 700) % 2 == 1: txt("Drücke eine Taste", VW / 2.0, 668, 28, "#efe3c4", "center", 4)
+		if (Time.get_ticks_msec() / 700) % 2 == 1: txt("Drücke eine Taste   ·   D  Duell online", VW / 2.0, 668, 28, "#efe3c4", "center", 4)
 	elif state == "char":
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)
 		txt("Wähle deinen Wanderer", VW / 2.0, 92, 44, "#efe3c4", "center", 3)
 		for i in range(CHARS.size()): drawCharCard(i)
-		txt("← →  wählen      ENTER  starten      M  Duell (online)      ESC  zurück", VW / 2.0, 640, 21, "#b8a47a", "center", 2)
+		txt("← →  wählen      ENTER  " + ("zum Duell" if duel_mode else "starten") + "      ESC  zurück", VW / 2.0, 640, 21, "#b8a47a", "center", 2)
 		txt("Klick auf eine Karte wählt sie – nochmal klicken startet", VW / 2.0, 676, 16, "#8a8070")
 	elif state == "name":
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)

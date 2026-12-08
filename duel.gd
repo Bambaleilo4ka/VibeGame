@@ -53,6 +53,33 @@ func start_host() -> void:
 	multiplayer.multiplayer_peer = peer
 	host = true; msg = ""
 	g.state = "duel_lobby"; g.stateT = 0.0
+	open_port()
+
+# ---------------- internet play: open the UDP port on the home router (UPnP), no relay server needed ----------------
+var upnp: UPNP
+var upnp_thread: Thread
+var upnp_status := ""   # "", "search", "ok", "fail"
+var public_ip := ""
+
+func open_port() -> void:
+	upnp_status = "search"; public_ip = ""
+	upnp_thread = Thread.new()
+	upnp_thread.start(_upnp_job)
+
+func _upnp_job() -> void:  # runs in a thread: discovering the router blocks for a couple of seconds
+	var u := UPNP.new()
+	if u.discover(2000, 2, "InternetGatewayDevice") == UPNP.UPNP_RESULT_SUCCESS and u.get_gateway() != null and u.get_gateway().is_valid_gateway():
+		if u.add_port_mapping(PORT, PORT, "Tintling Duell", "UDP", 0) == UPNP.UPNP_RESULT_SUCCESS:
+			upnp = u; public_ip = u.query_external_address(); upnp_status = "ok"; return
+	upnp_status = "fail"
+
+func close_port() -> void:
+	if upnp_thread != null and upnp_thread.is_started(): upnp_thread.wait_to_finish()
+	if upnp != null: upnp.delete_port_mapping(PORT, "UDP")
+	upnp = null; upnp_thread = null; upnp_status = ""; public_ip = ""
+
+func _exit_tree() -> void:
+	close_port()
 
 func start_join() -> void:
 	var addr := ipInput.strip_edges()
@@ -83,6 +110,7 @@ func key_input(e: InputEventKey) -> void:
 func leave(to := "duel_menu") -> void:
 	if peer != null: peer.close()
 	peer = null; multiplayer.multiplayer_peer = null
+	close_port()
 	connected = false; opp = {}; msg = ""
 	if arena_loaded:
 		arena_loaded = false; g.newRun()
@@ -327,8 +355,15 @@ func draw_ui() -> void:
 			if host:
 				g.txt("Warte auf Mitspieler …", cx, 320, 34, "#efe3c4", "center", 2)
 				var ips := local_ips()
-				g.txt("Dein Mitspieler gibt ein:  " + (", ".join(ips) if not ips.is_empty() else "(keine Netzwerkadresse gefunden)"), cx, 390, 24, "#e6c47a", "center", 2)
-				g.txt("Port %d UDP  ·  im Internet: Port freigeben oder VPN nutzen" % PORT, cx, 430, 16, "#8a8070")
+				g.txt("Im selben Netzwerk:  " + (", ".join(ips) if not ips.is_empty() else "(keine Adresse gefunden)"), cx, 390, 22, "#e6c47a", "center", 2)
+				if upnp_status == "search":
+					g.txt("Suche Router für das Internet-Spiel …", cx, 440, 20, "#b8a47a", "center", 1)
+				elif upnp_status == "ok":
+					g.txt("Über das Internet:  " + (public_ip if public_ip != "" else "(IP unbekannt)"), cx, 440, 26, "#e6c47a", "center", 2)
+					g.txt("Port %d wurde am Router automatisch geöffnet" % PORT, cx, 475, 16, "#8a8070")
+				elif upnp_status == "fail":
+					g.txt("Router öffnet den Port nicht automatisch.", cx, 440, 20, "#ff9a6a", "center", 1)
+					g.txt("Internet-Spiel: UDP-Port %d am Router freigeben oder ein VPN (z. B. Tailscale) nutzen" % PORT, cx, 475, 16, "#8a8070")
 			else:
 				g.txt("Verbinde mit %s …" % ipInput, cx, 340, 34, "#efe3c4", "center", 2)
 			g.txt("ESC  abbrechen", cx, 540, 20, "#8a8070", "center", 2)

@@ -25,6 +25,6 @@ Files
 - `main.gd`   – input + main loop. Debug flags after `--`: `--play=knight|tint --buff --level=N --x=COL --fuzz --god --shot=out.png --frames=N`
 
 Online duel (2 players)
-- Character select → `M`. One player presses `H` (host), the other `J` and types the host's IP (port 7777 UDP; `Ctrl+V` pastes). Everyone plays the hero they picked; first to 2 rounds wins, the host starts a rematch with Enter.
+- Title screen → `D` (duel), name, hero. One player presses `H` (host; the port is opened on the router via UPnP and the public IP is shown), the other `J` and types the host's IP (port 7777 UDP; `Ctrl+V` pastes). If UPnP fails, forward UDP 7777 manually or use a VPN such as Tailscale. Everyone plays the hero they picked; first to 2 rounds wins, the host starts a rematch with Enter.
 - `duel.gd` – ENet connection, rounds, hit exchange. Each client simulates only its own fighter; the attacker decides a hit and sends it to the victim. Damage is scaled by `DUEL_DMG`.
 - Debug: `./run.sh -- --duel=host` and `./run.sh -- --duel=join --ip=127.0.0.1 --pname=Name --char=0|1` (also `--duelhp=N` to start rounds nearly dead).
