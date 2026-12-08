@@ -70,7 +70,7 @@ func begin() -> void:
 		RenderingServer.canvas_item_clear(pool[i])
 		RenderingServer.canvas_item_set_visible(pool[i], false)
 	used = 0; z = 0; seg_kind = -1; stack.clear(); tf = Transform2D.IDENTITY
-	globalAlpha = 1.0; add = false; globalCompositeOperation = "source-over"; clipp = null
+	globalAlpha = 1.0; add = false; globalCompositeOperation = "source-over"; clipp = null; tint = Color.WHITE
 	paths.clear(); sub = null
 
 func _new_seg(mat: RID) -> RID:
@@ -113,8 +113,9 @@ func _pc(v):
 		return c
 	return v
 
+var tint := Color.WHITE  # multiplies every colour drawn (used to darken ink-slowed enemies)
 func _c(c: Color) -> Color:
-	return Color(c.r, c.g, c.b, c.a * globalAlpha)
+	return Color(c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * globalAlpha)
 
 # ---------------- state ----------------
 func save() -> void:
@@ -369,7 +370,10 @@ func setfont(size: float, ital := false) -> void:
 	fsize = int(size); italic = ital
 func measure(s: String) -> float:
 	var f = font_i if italic else font
-	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x + spacing * s.length()
+	if absf(spacing) < 0.01: return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+	var w = 0.0  # letter-spaced text is drawn glyph by glyph, so measure it the same way
+	for ch in s: w += f.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x + spacing
+	return w
 func fillText(s: String, x, y) -> void:
 	var f = font_i if italic else font
 	var w = measure(s)

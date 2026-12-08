@@ -2,28 +2,56 @@ class_name TLogic
 extends Node2D
 ## Game state + simulation (1:1 port of the JS version).
 
-const VW := 1280
+var VW := 1280  # logical width, follows the window shape (see fit_view in main.gd)
 const VH := 720
 const T := 40.0
 const ROWS := 18
 const BW := 2400
 const ROMAN := ["I", "II", "III"]
-const CHARS := [
-	{"id": "knight", "name": "Der Kerzenritter", "weapon": "Sense", "desc": ["Ein Ritter aus Wachs.", "Langsamer, aber große Reichweite."], "speed": 300.0, "reach": [130.0, 155.0], "dmgMul": 1.15, "dashDur": 0.19, "stats": [["Tempo", 2], ["Reichweite", 3], ["Kraft", 3]]},
-	{"id": "tint", "name": "Tintling", "weapon": "Federklinge", "desc": ["Ein Wesen aus Tinte.", "Flink und wendig, kürzere Klinge."], "speed": 345.0, "reach": [115.0, 140.0], "dmgMul": 0.95, "dashDur": 0.22, "stats": [["Tempo", 3], ["Reichweite", 2], ["Kraft", 2]]},
+const TUTORIAL := 3  # index of the prologue in LEVELS (chapters stay 0..2)
+# barriers of the prologue: each opens once the player has done the matching action
+const TUT_GATES := [{"col": 106, "key": "dummy"}, {"col": 124, "key": "heavy"}, {"col": 146, "key": "archer"}, {"col": 158, "key": "heal"}, {"col": 206, "key": "flyer"}, {"col": 224, "key": "ability"}]
+# one short parchment sign per station; "from" is the column where the station starts
+const TUT_STEPS := [
+	{"from": 0, "title": "Laufen", "keys": ["A", "D"], "hint": "nach rechts", "gate": ""},
+	{"from": 14, "title": "Springen", "keys": ["LEERTASTE"], "hint": "halten = höher", "gate": ""},
+	{"from": 31, "title": "Stacheln", "keys": ["LEERTASTE"], "hint": "spring hinüber", "gate": ""},
+	{"from": 53, "title": "Dash", "keys": ["SHIFT"], "hint": "im Sprung", "gate": ""},
+	{"from": 88, "title": "Angriff", "keys": ["J", "oder", "Klick"], "hint": "besiege den Wächter", "gate": "dummy"},
+	{"from": 108, "title": "Spezialschlag", "keys": ["K", "oder", "Rechtsklick"], "hint": "erst den Stern holen", "gate": "heavy"},
+	{"from": 126, "title": "Der Schütze", "keys": ["J"], "hint": "Pfeile abwehren", "gate": "archer"},
+	{"from": 148, "title": "Heilen", "keys": ["E"], "hint": "stillstehen", "gate": "heal"},
+	{"from": 160, "title": "Abwärtsschlag", "keys": ["S", "+", "J"], "hint": "in der Luft", "gate": ""},
+	{"from": 180, "title": "Rasten", "keys": ["W"], "hint": "an der Laterne", "gate": ""},
+	{"from": 192, "title": "Nach oben", "keys": ["W", "+", "J"], "hint": "hol ihn herunter", "gate": "flyer"},
+	{"from": 210, "title": "Fähigkeit", "keys": ["Q"], "hint": "braucht Ausdauer", "gate": "ability"},
+	{"from": 228, "title": "Bereit", "keys": ["→"], "hint": "durch das Tor", "gate": ""},
 ]
-const SPEC := {"h": {"w": 30, "h": 46, "hp": 55, "poise": 24, "bits": 60}, "a": {"w": 28, "h": 44, "hp": 36, "poise": 14, "bits": 70}, "f": {"w": 36, "h": 28, "hp": 26, "poise": 8, "bits": 45}}
+var tut := {"ability": false, "dummy": false, "heavy": false, "archer": false, "heal": false, "flyer": false, "hurt": false}
+const CHARS := [
+	{"id": "knight", "name": "Der Kerzenritter", "weapon": "Sense", "desc": ["Ein Ritter aus Wachs.", "Große Reichweite. 2× Feuerschlag."], "speed": 300.0, "reach": [130.0, 155.0], "dmgMul": 1.15, "dashDur": 0.19, "charges": 2, "element": "fire", "atkTime": 1.0, "stLight": 15, "stHeavy": 32, "ability": "Glühende Sense", "abDesc": "+30 % Schaden für 7 s", "stats": [["Tempo", 2], ["Reichweite", 3], ["Kraft", 3]]},
+	{"id": "tint", "name": "Tintling", "weapon": "Federklinge", "desc": ["Ein Wesen aus Tinte.", "Schnelle Hiebe. 3× Tintenstrich."], "speed": 345.0, "reach": [115.0, 140.0], "dmgMul": 0.95, "dashDur": 0.22, "charges": 3, "element": "ink", "atkTime": 0.7, "stLight": 9, "stHeavy": 22, "ability": "Tintenklinge", "abDesc": "Tropfen verlangsamen Feinde um 40 %", "stats": [["Tempo", 3], ["Reichweite", 2], ["Kraft", 2]]},
+]
+const SPEC := {"h": {"w": 30, "h": 46, "hp": 55, "poise": 24}, "a": {"w": 28, "h": 44, "hp": 36, "poise": 14}, "f": {"w": 36, "h": 28, "hp": 26, "poise": 8}}
 const BOSSDEF := {
-	"morgrim": {"name": "Morgrim, der Glockenwächter", "title": "MORGRIM", "hp": 650, "w": 88, "h": 124, "bits": 800, "stag": ["walk", "sweepR", "slamR", "chargeW"]},
-	"book": {"name": "Codex Umbra, das verbotene Buch", "title": "CODEX UMBRA", "hp": 760, "w": 120, "h": 76, "bits": 1200, "stag": ["hover", "recover", "recoverAir"]},
-	"statue": {"name": "Aurelia, die steinerne Wächterin", "title": "AURELIA", "hp": 1050, "w": 96, "h": 150, "bits": 1800, "stag": ["idle", "recover"]},
+	"morgrim": {"name": "Morgrim, der Glockenwächter", "title": "MORGRIM", "hp": 650, "w": 88, "h": 124, "stag": ["walk", "sweepR", "slamR", "chargeW"]},
+	"book": {"name": "Codex Umbra, das verbotene Buch", "title": "CODEX UMBRA", "hp": 760, "w": 120, "h": 76, "stag": ["hover", "recover", "recoverAir"]},
+	"statue": {"name": "Aurelia, die steinerne Wächterin", "title": "AURELIA", "hp": 1050, "w": 96, "h": 150, "stag": ["idle", "recover"]},
 }
 const K := {"jump": ["Space"], "light": ["KeyJ", "KeyX", "Mouse0"], "heavy": ["KeyK", "KeyV", "Mouse2"], "roll": ["ShiftLeft", "ShiftRight", "KeyC", "KeyL"],
-	"heal": ["KeyQ", "KeyE"], "up": ["ArrowUp", "KeyW"], "down": ["ArrowDown", "KeyS"], "left": ["ArrowLeft", "KeyA"], "right": ["ArrowRight", "KeyD"]}
+	"heal": ["KeyE"], "ability": ["KeyQ"], "up": ["ArrowUp", "KeyW"], "down": ["ArrowDown", "KeyS"], "left": ["ArrowLeft", "KeyA"], "right": ["ArrowRight", "KeyD"]}
+const AB_CD := 15.0        # ability cooldown (s), counted from activation
+const AB_DUR := 7.0        # buff duration (s)
+const AB_COST := 0.7       # fraction of max stamina consumed
+const CHARGE_DUR := 1.5    # knight: time holding the scythe in the flame
+const HOT_MUL := 1.3       # knight: damage multiplier while red-hot
+const INK_SLOW := 0.6      # tintling: inked monsters run at 60 % speed (40 % slower)
+const INK_SLOW_T := 3.0    # seconds an ink hit keeps a monster slowed (bosses: 2 s)
 var LEVELS := [
 	{"name": "Die Krypta", "theme": "krypta", "boss": "morgrim", "cols": 132},
 	{"name": "Die Bibliothek", "theme": "biblio", "boss": "book", "cols": 172},
 	{"name": "Der Glockenturm", "theme": "glocke", "boss": "statue", "cols": 112},
+	{"name": "Die Lehrstunde", "theme": "krypta", "boss": "morgrim", "cols": 248},
 ]
 
 var sfx: Sfx
@@ -52,12 +80,15 @@ var shrines: Array = []
 var torches: Array = []
 var exitDoor: Dictionary = {}
 var parts: Array = []
+var inkDrops: Array = []
 var cam := {"x": 0.0}
 var freeze := 0.0
 var shake := 0.0
 var time := 0.0
 var flashT := 0.0
-var stain = null
+var strokes: Array = []  # Tintling's ink strokes
+const STROKE_WIDTH := 70.0
+var blasts: Array = []  # fire bursts of the candle knight
 var bossDead := false
 var bannerText := ""
 var bannerT := 0.0
@@ -125,34 +156,50 @@ func buildLevel(i: int) -> void:
 	match i:
 		0:
 			fill(0, 15, 33, 17); put("P", 9, 14); put("S", 6, 14); put("t", 2, 10); put("t", 22, 9)
-			fill(13, 12, 18, 12); bits(14, 17, 11); put("h", 27, 14)
+			fill(13, 12, 18, 12); put("h", 27, 14)
 			fill(34, 17, 37, 17); fill(34, 16, 37, 16, "^")
-			fill(38, 15, 70, 17); fill(42, 13, 43, 14); fill(44, 11, 49, 14); put("a", 47, 10); bits(45, 46, 10)
-			fill(53, 10, 56, 10); bits(53, 56, 9); put("h", 58, 14); put("h", 64, 14); put("f", 60, 7); put("t", 41, 9); put("t", 62, 9)
+			fill(38, 15, 70, 17); fill(42, 13, 43, 14); fill(44, 11, 49, 14); put("a", 47, 10)
+			fill(53, 10, 56, 10); bits(54, 54, 9); put("h", 58, 14); put("h", 64, 14); put("f", 60, 7); put("t", 41, 9); put("t", 62, 9)
 			put("S", 68, 14)
-			fill(71, 17, 82, 17); fill(71, 16, 82, 16, "^"); fill(73, 12, 75, 12); fill(78, 11, 80, 11); bits(78, 80, 10); put("f", 77, 6)
-			fill(83, 15, COLS - 1, 17); put("S", 87, 14); put("t", 85, 9)
+			fill(71, 17, 82, 17); fill(71, 16, 82, 16, "^"); fill(73, 12, 75, 12); fill(78, 11, 80, 11); put("f", 77, 6)
+			fill(83, 15, COLS - 1, 17); put("S", 87, 14); bits(89, 89, 14); put("t", 85, 9)
+			put("o3", 30, 14)
 			put("G", 92, 14); put("B", 113, 14); put("X", 126, 14); put("t", 98, 8); put("t", 111, 7); put("t", 123, 8)
 		1:
 			fill(0, 15, 24, 17); put("P", 3, 14); put("S", 6, 14); put("t", 4, 10); put("t", 18, 9)
-			fill(10, 12, 14, 12); fill(17, 10, 20, 10); bits(17, 20, 9); put("h", 21, 14)
+			fill(10, 12, 14, 12); fill(17, 10, 20, 10); put("h", 21, 14)
 			fill(25, 17, 29, 17); fill(25, 16, 29, 16, "^"); fill(26, 12, 28, 12)
-			fill(30, 15, 60, 17); fill(34, 12, 40, 12); put("a", 37, 11); bits(34, 36, 11)
-			fill(44, 9, 50, 9); put("a", 47, 8); bits(44, 46, 8)
+			fill(30, 15, 60, 17); fill(34, 12, 40, 12); put("a", 37, 11)
+			fill(44, 9, 50, 9); put("a", 47, 8); bits(45, 45, 8)
 			put("h", 42, 14); put("h", 54, 14); put("f", 51, 5); put("t", 32, 9); put("t", 57, 9)
 			fill(61, 14, 63, 17); fill(64, 13, 66, 17); fill(67, 12, 90, 17); put("S", 72, 11); put("t", 70, 7); put("h", 82, 11); put("t", 86, 7)
-			fill(91, 17, 108, 17); fill(91, 16, 108, 16, "^"); fill(93, 11, 95, 11); fill(98, 9, 100, 9); fill(103, 11, 105, 11); bits(98, 100, 8)
+			fill(91, 17, 108, 17); fill(91, 16, 108, 16, "^"); fill(93, 11, 95, 11); fill(98, 9, 100, 9); fill(103, 11, 105, 11)
 			put("f", 99, 5); put("f", 104, 6)
-			fill(109, 15, COLS - 1, 17); put("h", 112, 14); put("a", 117, 14); put("S", 121, 14); put("t", 111, 9); put("t", 119, 9)
+			fill(109, 15, COLS - 1, 17); put("h", 112, 14); put("a", 117, 14); put("S", 121, 14); bits(123, 123, 14); put("t", 111, 9); put("t", 119, 9)
+			put("o3", 33, 14)
 			put("G", 125, 14); put("B", 146, 7); put("X", 166, 14); put("t", 131, 8); put("t", 146, 6); put("t", 160, 8)
 		2:
 			fill(0, 15, 20, 17); put("P", 2, 14); put("S", 4, 14); put("t", 6, 9)
-			fill(9, 13, 11, 13); fill(13, 11, 15, 11); fill(17, 9, 20, 17); bits(13, 15, 10); put("h", 19, 8); put("t", 12, 7)
-			fill(21, 15, 54, 17); fill(29, 2, 48, 5); fill(32, 12, 35, 12); bits(32, 35, 11)
+			fill(9, 13, 11, 13); fill(13, 11, 15, 11); fill(17, 9, 20, 17); put("h", 19, 8); put("t", 12, 7)
+			fill(21, 15, 54, 17); fill(29, 2, 48, 5); fill(32, 12, 35, 12); bits(33, 33, 11)
 			put("h", 27, 14); put("a", 40, 14); put("h", 46, 14); put("f", 37, 8); put("t", 25, 9); put("t", 43, 9)
 			fill(55, 17, 58, 17); fill(55, 16, 58, 16, "^")
-			fill(59, 15, COLS - 1, 17); put("S", 65, 14); put("t", 62, 10); put("t", 70, 10)
+			fill(59, 15, COLS - 1, 17); put("S", 65, 14); bits(72, 72, 14); put("t", 62, 10); put("t", 70, 10)
+			put("o3", 10, 12)
 			put("G", 75, 14); put("B", 96, 14); put("X", 106, 14); put("t", 80, 8); put("t", 94, 7); put("t", 104, 8)
+	if i == TUTORIAL:
+		fill(0, 15, 37, 17); put("P", 3, 14)
+		fill(20, 13, 23, 14); fill(26, 11, 28, 14);          # two steps up
+		fill(38, 17, 40, 17); fill(38, 16, 40, 16, "^"); fill(41, 15, 45, 17)  # two small pits
+		fill(46, 17, 48, 17); fill(46, 16, 48, 16, "^"); fill(49, 15, 61, 17)
+		fill(62, 17, 69, 17); fill(62, 16, 69, 16, "^"); fill(70, 15, 77, 17)  # two dash pits
+		fill(78, 17, 85, 17); fill(78, 16, 85, 16, "^")
+		fill(86, 15, 167, 17)
+		put("h", 100, 14); put("h", 118, 14); put("a", 140, 14)
+		fill(168, 17, 175, 17); fill(168, 16, 175, 16, "^")                  # down-strike pit
+		fill(176, 15, COLS - 1, 17); put("S", 186, 14); put("f", 199, 10)
+		put("X", 238, 14); bits(112, 112, 14)
+		for tx in [10, 34, 52, 74, 96, 112, 132, 152, 164, 184, 196, 214, 228, 243]: put("t", tx, 9)
 	GATE_COL = 99999; BOSS_TX = 0
 	for e in ENTS:
 		if e.t == "G": GATE_COL = e.x; break
@@ -169,7 +216,13 @@ func tile(x, y) -> String:
 	if x < 0 or x >= COLS or y < 0: return "#"
 	if y >= ROWS: return " "
 	return map[y][x]
+func tutBlocked(x, y) -> bool:
+	if level != TUTORIAL or y < 2 or y > 14: return false
+	for g in TUT_GATES:
+		if int(x) == g.col and not tut[g.key]: return true
+	return false
 func solid(x, y) -> bool:
+	if tutBlocked(x, y): return true
 	return tile(x, y) == "#" or (gateClosed and int(x) == GATE_COL and y >= 2 and y <= 14)
 
 # ---------------- entities ----------------
@@ -179,14 +232,14 @@ func makeEnemy(t, tx, ty) -> Dictionary:
 	var y = ty * T if t == "f" else (ty + 1) * T - s.h
 	uid += 1
 	return {"id": uid, "t": t, "x": x, "y": y, "w": float(s.w), "h": float(s.h), "hp": float(s.hp), "maxHp": float(s.hp), "ghost": float(s.hp), "poise": float(s.poise), "maxPoise": float(s.poise),
-		"bits": s.bits, "vx": 0.0, "vy": 0.0, "dir": -1.0, "st": "idle", "stT": rnd(0, 1), "flash": 0.0, "barT": 0.0, "hx": x, "hy": y, "ph": rnd(0, 6), "cd": rnd(0.4, 1.2), "arm": 0.9,
-		"dmgNum": [], "hitWall": 0.0, "hitDone": false, "dead": false, "ground": false}
+		"vx": 0.0, "vy": 0.0, "dir": -1.0, "st": "idle", "stT": rnd(0, 1), "flash": 0.0, "barT": 0.0, "hx": x, "hy": y, "ph": rnd(0, 6), "cd": rnd(0.4, 1.2), "arm": 0.9,
+		"dmgNum": [], "hitWall": 0.0, "hitDone": false, "dead": false, "ground": false, "home_col": tx, "burn": 0.0, "burnT": 0.0, "slow": 0.0, "slowT": 0.0}
 func makeBoss() -> Dictionary:
 	var kind = LEVELS[level].boss
 	var D = BOSSDEF[kind]
 	return {"id": 0, "t": "B", "kind": kind, "x": BOSS_TX * T, "y": 7 * T if kind == "book" else 15 * T - D.h, "w": float(D.w), "h": float(D.h), "hp": float(D.hp), "maxHp": float(D.hp), "ghost": float(D.hp),
 		"poise": 160.0, "maxPoise": 160.0, "vx": 0.0, "vy": 0.0, "dir": -1.0, "st": "dormant", "stT": 0.0, "flash": 0.0, "ph": 0.0, "phase": 1, "club": -0.3, "arm": 0.3, "hitDone": false, "combo": 0,
-		"cnt": 0, "side": 1, "ground": true, "waveT": -1.0, "dmgNum": [], "hitWall": 0.0, "dead": false, "ghostly": false, "last": "", "last2": "", "after": "", "dest": 0.0, "high": false}
+		"cnt": 0, "side": 1, "ground": true, "waveT": -1.0, "dmgNum": [], "hitWall": 0.0, "dead": false, "ghostly": false, "last": "", "last2": "", "after": "", "dest": 0.0, "high": false, "burn": 0.0, "burnT": 0.0, "slow": 0.0, "slowT": 0.0}
 func spawnEnemies() -> void:
 	enemies = []
 	for e in ENTS:
@@ -194,27 +247,55 @@ func spawnEnemies() -> void:
 
 func newRun() -> void:
 	P = {"x": 0.0, "y": 0.0, "w": 24.0, "h": 38.0, "vx": 0.0, "vy": 0.0, "face": 1.0, "ground": false, "coyote": 0.0, "jbuf": 0.0, "hp": 100.0, "maxHp": 100.0, "ghost": 100.0, "ghostT": 0.0,
-		"st": 100.0, "maxSt": 100.0, "stDelay": 0.0, "flasks": 3, "maxFlasks": 3, "bits": 0, "act": null, "inv": 0.0, "airRoll": true, "cp": {"x": 0.0, "y": 0.0}, "safe": {"x": 0.0, "y": 0.0},
-		"run": 0.0, "swAng": 0.9, "swPrev": 0.9, "trail": 0, "ghosts": [], "abuf": 0.0, "abufHeavy": false, "abufMouse": false, "dbuf": 0.0, "dashCd": 0.0, "char": CH().id, "msg": null, "hitWall": 0.0}
+		"st": 100.0, "maxSt": 100.0, "stDelay": 0.0, "flasks": 3, "maxFlasks": 3, "mana": 0, "manaFlash": 0.0, "act": null, "inv": 0.0, "airRoll": true, "cp": {"x": 0.0, "y": 0.0}, "safe": {"x": 0.0, "y": 0.0},
+		"run": 0.0, "swAng": 0.9, "swPrev": 0.9, "trail": 0, "ghosts": [], "abuf": 0.0, "abufHeavy": false, "abufMouse": false, "dbuf": 0.0, "dashCd": 0.0, "char": CH().id, "msg": null, "hitWall": 0.0,
+		"buffT": 0.0, "abCd": 0.0, "stBlink": 0.0, "abDeny": 0.0}
 	parts = []; cam = {"x": 0.0}; time = 0.0; deaths = 0; timeScale = 1.0; slowT = 0.0; bannerT = 0.0
-	loadLevel(0)
+	loadLevel(TUTORIAL)
+
+func chapterName(i: int) -> String:
+	return "PROLOG" if i == TUTORIAL else "KAPITEL " + ROMAN[i]
+func startChapterOne() -> void:
+	loadLevel(0); time = 0.0; deaths = 0; P.mana = 0; state = "play"; stateT = 0.0
+func guardAlive(home: int) -> bool:
+	for e in enemies:
+		if e.home_col == home and not e.dead: return true
+	return false
+func openGate(key: String) -> void:
+	tut[key] = true; sfx.play("pick")
+func updateTutorial() -> void:
+	var col = P.x / T
+	if not tut.dummy and not guardAlive(100): openGate("dummy")
+	if not tut.heavy and col > 107 and P.mana == 0 and P.act == null and pickups.is_empty(): spawnPickups()  # wasted it? the star returns
+	if not tut.heavy and col > 107 and col < 125 and P.act != null and P.act.type == "atk" and P.act.heavy: openGate("heavy")
+	if not tut.archer and not guardAlive(140): openGate("archer")
+	if not tut.hurt and col > 149:
+		tut.hurt = true; P.hp = 45.0; P.flasks = P.maxFlasks  # something to heal
+	if tut.hurt and not tut.heal:
+		if P.flasks == 0 and P.act == null: P.flasks = P.maxFlasks
+		if P.act != null and P.act.type == "heal" and P.act.done: openGate("heal")
+	if not tut.flyer and not guardAlive(199): openGate("flyer")
+	if not tut.ability and col > 208:
+		if P.buffT > 0: openGate("ability")
+		elif P.act == null or P.act.type != "charge": P.abCd = 0.0  # never stuck waiting for the cooldown
 
 func loadLevel(i: int) -> void:
 	level = i; buildLevel(i); prerender_level(i)
-	shrines = []; torches = []; pickups = []; shots = []; stain = null
+	shrines = []; torches = []; pickups = []; shots = []; strokes = []; blasts = []
 	var start = {"x": 3 * T, "y": 15 * T - P.h}
 	for e in ENTS:
 		match e.t:
 			"S": shrines.append({"x": e.x * T + T / 2, "y": (e.y + 1) * T, "lit": false})
 			"t": torches.append({"x": e.x * T + T / 2, "y": e.y * T + 20, "ph": rnd(0, 6)})
-			"o": pickups.append({"x": e.x * T + 12, "y": e.y * T + 12, "w": 16.0, "h": 16.0, "ph": rnd(0, 6), "v": 20, "got": false})
 			"X": exitDoor = {"x": e.x * T - 10, "y": (e.y + 1) * T - 150, "w": 80.0, "h": 150.0}
 			"P": start = {"x": e.x * T + 8, "y": (e.y + 1) * T - P.h}
 	P.x = start.x; P.y = start.y; P.vx = 0.0; P.vy = 0.0; P.act = null; P.cp = start.duplicate(); P.safe = start.duplicate()
 	P.hp = P.maxHp; P.ghost = P.maxHp; P.st = P.maxSt; P.flasks = P.maxFlasks
-	spawnEnemies(); bossDead = BOSS_TX == 0; boss = makeBoss(); gateClosed = false
+	P.buffT = 0.0; P.abCd = 0.0; inkDrops = []
+	spawnPickups(); spawnEnemies(); bossDead = BOSS_TX == 0; boss = makeBoss(); gateClosed = false
 	cam.x = clampf(P.x - VW / 2.0, 0, COLS * T - VW)
-	banner("KAPITEL %s · %s" % [ROMAN[i], LEVELS[i].name.to_upper()])
+	tut = {"ability": false, "dummy": false, "heavy": false, "archer": false, "heal": false, "flyer": false, "hurt": false}
+	banner("%s · %s" % [chapterName(i), LEVELS[i].name.to_upper()])
 
 # ---------------- physics ----------------
 func mv(b, dt) -> void:
@@ -261,8 +342,11 @@ func useSt(c, delay := 0.6) -> bool:
 
 func damagePlayer(dmg, fromX) -> bool:
 	if P.inv > 0 or state != "play" or P.hp <= 0: return false
-	P.hp = maxf(0, P.hp - dmg); P.ghostT = 0.7; P.inv = 0.75
+	P.hp = maxf(minf(P.hp, 25.0) if level == TUTORIAL else 0.0, P.hp - dmg); P.ghostT = 0.7; P.inv = 0.75
 	var d = -1.0 if P.x + P.w / 2 < fromX else 1.0
+	if P.act != null and P.act.type == "charge":
+		P.msg = {"t": "Glut erloschen!", "time": 1.4}
+		burst(P.x + P.w / 2, P.y - 10, "#ff7a2a", 14, 220, 0.5, {"add": true}); sfx.play("clang")
 	if P.act != null and P.act.type == "heal" and not P.act.done:
 		P.msg = {"t": "Heilung unterbrochen!", "time": 1.4}
 		burst(P.x + P.w / 2 + P.face * 12, P.y + 4, "#ffb347", 14, 260, 0.5, {"add": true}); burst(P.x + P.w / 2 + P.face * 12, P.y + 4, "#d8e4f0", 8, 220, 0.4); sfx.play("clang")
@@ -273,13 +357,12 @@ func damagePlayer(dmg, fromX) -> bool:
 	return true
 func die() -> void:
 	state = "dead"; stateT = 0.0; deaths += 1; sfx.play("die")
-	if P.bits > 0: stain = {"x": P.safe.x, "y": P.safe.y + P.h - 10, "v": P.bits}
-	else: stain = null
-	P.bits = 0; timeScale = 1.0
+	timeScale = 1.0
 func respawn() -> void:
 	P.hp = P.maxHp; P.ghost = P.maxHp; P.st = P.maxSt; P.flasks = P.maxFlasks; P.act = null; P.vx = 0.0; P.vy = 0.0; P.inv = 1.0
 	P.x = P.cp.x; P.y = P.cp.y; P.safe = P.cp.duplicate()
-	spawnEnemies(); shots = []
+	P.buffT = 0.0; P.abCd = 0.0; inkDrops = []
+	spawnEnemies(); spawnPickups(); shots = []; strokes = []; blasts = []
 	if not bossDead:
 		boss = makeBoss(); gateClosed = false
 	state = "play"; stateT = 0.0; cam.x = clampf(P.x - VW / 2.0, 0, COLS * T - VW)
@@ -309,13 +392,12 @@ func killEnemy(e) -> void:
 		bossDie(); return
 	burst(cx, cy, "#0e0c0a", 30, 300, 0.9, {"g": 300.0, "r": 4.0})
 	burst(cx, cy, "#9fd0ff", 14, 120, 1.2, {"add": true, "home": true, "g": 0.0, "r": 2.5})
-	P.bits += e.bits
 func bossDie() -> void:
 	bossDead = true; gateClosed = false; slowT = 2.2; timeScale = 0.3; shake = 24; sfx.play("bell")
 	var cx = boss.x + boss.w / 2; var cy = boss.y + boss.h / 2
 	burst(cx, cy, "#e6c47a", 60, 520, 1.6, {"add": true, "g": 100.0}); burst(cx, cy, "#1a1210", 50, 420, 1.4, {"r": 5.0})
 	burst(cx, cy, "#9fd0ff", 40, 200, 2.0, {"add": true, "home": true, "g": 0.0, "r": 3.0})
-	P.bits += BOSSDEF[boss.kind].bits; shots = []
+	shots = []
 	get_tree().create_timer(0.9).timeout.connect(func(): banner("FEIND BEZWUNGEN"))
 
 # ---------------- player ----------------
@@ -332,8 +414,14 @@ func faceAim(d) -> void:
 		var dx = mouse.x + cam.x - (P.x + P.w / 2)
 		if absf(dx) > 6: P.face = signf(dx)
 	elif d != 0: P.face = d
+func hotMul() -> float:
+	return HOT_MUL if (CH().id == "knight" and P.buffT > 0) else 1.0
+
 func startAttack(heavy, combo := 0, useMouse := true) -> void:
-	if not (useSt(32, 0.9) if heavy else useSt(15, 0.6)): return
+	if heavy and P.mana < 1:
+		P.manaFlash = 0.7; P.msg = {"t": "Kein Stern! Sammle blaue Sterne.", "time": 1.3}; sfx.play("clang"); return
+	if not (useSt(CH().stHeavy, 0.9) if heavy else useSt(CH().stLight, 0.6)): return
+	if heavy: P.mana -= 1
 	var aim = aimAngle(useMouse)
 	var co = cos(aim)
 	if absf(co) > 0.15: P.face = signf(co)
@@ -342,16 +430,72 @@ func startAttack(heavy, combo := 0, useMouse := true) -> void:
 	var c3 = combo == 2
 	var a = {"type": "atk", "t": 0.0, "heavy": heavy, "combo": combo, "aim": aim, "s0": aim - sgn * half, "s1": aim + sgn * half * 0.95, "down": (not P.ground) and sin(aim) > 0.55,
 		"reach": CH().reach[1 if heavy else 0], "hitSet": {}, "queued": false, "bounced": false, "mouseNext": false,
-		"wind": 0.24 if heavy else 0.06, "active": 0.11 if heavy else 0.09, "rec": 0.24 if heavy else 0.15,
-		"dmg": roundi((42 if heavy else (24 if c3 else 15)) * CH().dmgMul), "poise": 30 if heavy else (16 if c3 else 10)}
+		"wind": (0.24 if heavy else 0.06) * CH().atkTime, "active": (0.11 if heavy else 0.09) * CH().atkTime, "rec": (0.24 if heavy else 0.15) * CH().atkTime,
+		"dmg": roundi((75 if heavy else (24 if c3 else 15)) * CH().dmgMul * hotMul()), "bolt": false, "poise": 60 if heavy else (16 if c3 else 10)}
 	a.dur = a.wind + a.active + a.rec
 	P.act = a
+
+func tryAbility() -> void:
+	if P.abCd > 0:
+		P.abDeny = 0.4; sfx.play("deny")
+		P.msg = {"t": "Fähigkeit bereit in %d s" % ceili(P.abCd), "time": 1.2}
+		return
+	var cost = P.maxSt * AB_COST
+	if P.st < cost:
+		P.stBlink = 1.2; sfx.play("deny")
+		P.msg = {"t": "Nicht genug Ausdauer!", "time": 1.2}
+		return
+	P.st -= cost; P.stDelay = 0.9
+	if CH().id == "knight":
+		# hold the scythe up into the head flame; the buff starts when the charge completes
+		P.act = {"type": "charge", "t": 0.0, "dur": CHARGE_DUR}
+		sfx.play("ignite")
+	else:
+		P.buffT = AB_DUR; P.abCd = AB_CD
+		sfx.play("coat"); shake = maxf(shake, 3)
+		burst(P.x + P.w / 2 + P.face * 20, P.y + 16, "#141a3a", 26, 240, 0.6, {"g": 300.0, "r": 3.0})
+		burst(P.x + P.w / 2 + P.face * 20, P.y + 16, "#5a7cff", 12, 200, 0.5, {"add": true, "g": 0.0})
+
+func spawnInk(act) -> void:
+	# fling ink off the coated blade in the direction of the swing
+	var s = shoulder()
+	var n = 7 if act.heavy else 5
+	for i in range(n):
+		var a = act.aim + rnd(-0.32, 0.32)
+		var sp = rnd(520, 760) * (1.1 if act.heavy else 1.0)
+		var d0 = rnd(30, 60)
+		inkDrops.append({"x": s.x + cos(a) * d0, "y": s.y + sin(a) * d0, "vx": cos(a) * sp + P.vx * 0.3, "vy": sin(a) * sp - 60, "r": rnd(3.5, 6.0), "life": 1.3, "dead": false})
+
+func updateInk(dt) -> void:
+	var targets = enemies + [boss] if (boss.st != "dormant" and not bossDead and not boss.ghostly) else enemies
+	for d in inkDrops:
+		d.vy = minf(d.vy + 900 * dt, 900.0); d.x += d.vx * dt; d.y += d.vy * dt; d.life -= dt
+		if randf() < 0.35: parts.append({"x": d.x, "y": d.y, "vx": 0.0, "vy": 0.0, "l": 0.25, "m": 0.25, "c": "#10152e", "r": d.r * 0.6, "g": 0.0, "add": false, "home": false})
+		if d.life <= 0: d.dead = true; continue
+		if solid(floori(d.x / T), floori(d.y / T)):
+			d.dead = true; burst(d.x, d.y, "#141a3a", 6, 120, 0.35, {"g": 500.0}); continue
+		for e in targets:
+			if e.dead or not inRect(d, e, d.r): continue
+			d.dead = true
+			var fresh = e.slowT <= 0
+			e.slowT = maxf(e.slowT, 2.0 if e.t == "B" else INK_SLOW_T)
+			burst(d.x, d.y, "#141a3a", 10, 200, 0.5, {"g": 500.0, "r": 3.0}); burst(d.x, d.y, "#6a8cff", 4, 140, 0.3, {"add": true})
+			if fresh: sfx.play("splat")
+			break
+	inkDrops = inkDrops.filter(func(d): return not d.dead)
+
+func slowedDt(e, dt) -> float:
+	if e.slowT <= 0: return dt
+	e.slowT -= dt
+	if randf() < 0.3: parts.append({"x": e.x + rnd(4, e.w - 4), "y": e.y + rnd(e.h * 0.3, e.h), "vx": 0.0, "vy": rnd(10, 40), "l": rnd(0.4, 0.8), "m": 0.8, "c": "#0e1230", "r": rnd(2, 3.5), "g": 500.0, "add": false, "home": false})
+	return dt * INK_SLOW
 
 func updatePlayer(dt) -> void:
 	var L = held(K.left); var R = held(K.right)
 	var dirIn = (1.0 if R else 0.0) - (1.0 if L else 0.0)
 	P.jbuf = 0.12 if hit(K.jump) else P.jbuf - dt
-	P.inv -= dt; P.stDelay -= dt
+	P.inv -= dt; P.stDelay -= dt; P.manaFlash -= dt
+	P.abCd = maxf(0.0, P.abCd - dt); P.buffT = maxf(0.0, P.buffT - dt); P.stBlink -= dt; P.abDeny -= dt
 	if P.ghostT > 0: P.ghostT -= dt
 	else: P.ghost = maxf(P.hp, P.ghost - 40 * dt)
 	var a = P.act
@@ -380,6 +524,8 @@ func updatePlayer(dt) -> void:
 		if P.act != null and (P.act.type == "atk" or P.act.type == "plunge"): sfx.play("heavy" if P.act.heavy else "swing")
 	elif P.abuf > 0 and not P.abufHeavy and a != null and a.type == "atk" and not a.heavy and a.combo < 2 and a.t > a.wind * 0.5:
 		a.queued = true; P.abuf = 0.0; a.mouseNext = P.abufMouse
+	elif hit(K.ability) and a == null:
+		tryAbility()
 	elif hit(K.heal) and a == null and P.ground and P.flasks > 0:
 		P.act = {"type": "heal", "t": 0.0, "dur": 0.8, "done": false}; P.flasks -= 1
 	elif hit(K.up) and a == null and P.ground:
@@ -401,7 +547,11 @@ func updatePlayer(dt) -> void:
 		else: P.vx = dirIn * 300
 		if ph == 1 and P.ground and absf(cos(act.aim)) > 0.5: P.vx = signf(cos(act.aim)) * (200 if act.heavy else (220 if act.combo == 2 else 110))
 		P.vy = minf(P.vy + 2300 * dt, 950.0)
-		if ph == 1: doHits(act)
+		if ph == 1:
+			if act.heavy and not act.bolt: castSpecial(act)
+			doHits(act)
+		if ph == 1 and not act.get("inked", false) and CH().id == "tint" and P.buffT > 0:
+			act.inked = true; spawnInk(act)
 		if ph == 2 and act.queued:
 			var c = act.combo + 1
 			startAttack(false, c, act.mouseNext)
@@ -414,6 +564,16 @@ func updatePlayer(dt) -> void:
 		P.vx = P.face * 40; P.vy = 760.0
 		doHits(act)
 		if P.act == act and spikeHit(atkBox(act)): pogo()
+	elif act != null and act.type == "charge":
+		P.vx *= 0.8; P.vy = minf(P.vy + 2300 * dt, 950.0)
+		var k = act.t / act.dur
+		var hx = P.x + P.w / 2; var hy = P.y - 12
+		if randf() < 0.5 + k: parts.append({"x": hx + rnd(-4, 4), "y": hy, "vx": rnd(-30, 30) + P.face * 20, "vy": rnd(-260, -140), "l": rnd(0.3, 0.6), "m": 0.6, "c": "#ff8a2a" if randf() < 0.6 else "#ffd166", "r": rnd(1.5, 3), "g": -50.0, "add": true, "home": false})
+		shake = maxf(shake, k * 2.5)
+		if act.t >= act.dur:
+			P.act = null; P.buffT = AB_DUR; P.abCd = AB_CD; flashT = 0.5; shake = maxf(shake, 8); sfx.play("blaze")
+			var bx = P.x + P.w / 2 + P.face * 10; var by = P.y - 50
+			burst(bx, by, "#ff6a1a", 34, 380, 0.7, {"add": true, "g": -100.0}); burst(bx, by, "#ffe2a0", 14, 260, 0.4, {"add": true})
 	elif act != null and act.type == "heal":
 		P.vx = dirIn * 90; faceAim(dirIn); P.vy = minf(P.vy + 2300 * dt, 950.0)
 		if not act.done and act.t > 0.55:
@@ -456,8 +616,13 @@ func updatePlayer(dt) -> void:
 		if A.t < A.wind: P.swAng = angLerp(P.swAng, A.s0, minf(1.0, dt * 30))
 		else: P.swAng = A.s0 + (A.s1 - A.s0) * clampf((A.t - A.wind) / A.active, 0, 1)
 		P.trail = 1 if (A.t >= A.wind and A.t < A.wind + A.active + 0.06) else 0
+	elif A != null and A.type == "charge":
+		P.swAng = angLerp(P.swAng, -PI / 2 - P.face * 0.22, minf(1.0, dt * 14)); P.trail = 0
 	else:
 		P.swAng = angLerp(P.swAng, aimAngle(), minf(1.0, dt * 20)); P.trail = 0
+	if CH().id == "tint" and P.buffT > 0 and randf() < 0.3:
+		var bs = shoulder(); var bd = rnd(20, 60)
+		parts.append({"x": bs.x + cos(P.swAng) * bd, "y": bs.y + sin(P.swAng) * bd + 3, "vx": 0.0, "vy": rnd(20, 60), "l": rnd(0.3, 0.6), "m": 0.6, "c": "#0b0f24", "r": rnd(1.5, 2.8), "g": 700.0, "add": false, "home": false})
 
 func atkBox(a) -> Dictionary:
 	var f = P.face
@@ -465,6 +630,109 @@ func atkBox(a) -> Dictionary:
 	var w = 156.0 if a.heavy else 123.0
 	var h = 86.0 if a.heavy else 72.0
 	return {"x": P.x + P.w - 8, "y": P.y - 22, "w": w, "h": h} if f > 0 else {"x": P.x - w + 8, "y": P.y - 22, "w": w, "h": h}
+func maxCharges() -> int: return CH().charges
+func spawnPickups() -> void:
+	pickups = []
+	for e in ENTS:
+		if e.t == "o" or (e.t == "o3" and maxCharges() >= 3): pickups.append({"x": e.x * T + 12, "y": e.y * T + 12, "w": 16.0, "h": 16.0, "ph": rnd(0, 6), "v": 1, "got": false})
+
+func castSpecial(act) -> void:
+	if CH().element == "fire": castFire(act)
+	else: castInkStroke(act)
+
+# the candle knight's strong attack: three bursts of fire along the swing, which set foes alight
+func castFire(act) -> void:
+	act.bolt = true
+	var s = shoulder()
+	var o = Vector2(s.x, s.y)
+	var dir = Vector2(cos(act.aim), sin(act.aim))
+	var hit_ids = {}  # shared: one cast hurts each foe once
+	for i in range(3):
+		var p = o + dir * (act.reach - 45.0 + i * 90.0)
+		blasts.append({"p": p, "delay": i * 0.08, "t": 0.6, "r": 72.0, "hit": hit_ids, "done": false, "dmg": roundi(50 * CH().dmgMul * hotMul()), "side": P.face})
+	flashT = maxf(flashT, 0.18); shake = maxf(shake, 13); sfx.play("fire")
+
+func updateBlasts(dt) -> void:
+	for f in blasts:
+		if f.delay > 0:
+			f.delay -= dt; continue
+		if not f.done:
+			f.done = true
+			var pool = enemies + [boss] if (boss.st != "dormant" and not bossDead and not boss.ghostly) else enemies
+			for e in pool:
+				if e.dead or f.hit.has(e.id): continue
+				var near = Vector2(clampf(f.p.x, e.x, e.x + e.w), clampf(f.p.y, e.y, e.y + e.h))
+				if near.distance_to(f.p) < f.r:
+					f.hit[e.id] = true
+					e.burn = 2.0; e.burnT = 0.4
+					hitEnemy(e, f.dmg, 25, f.side)
+			for sh in shots:
+				if (sh.k == "arrow" or sh.k == "page" or sh.k == "shard") and Vector2(sh.x, sh.y).distance_to(f.p) < f.r: sh.dead = true
+			burst(f.p.x, f.p.y, "#ff9a3a", 20, 330, 0.6, {"add": true, "g": -160.0, "r": 3.0})
+			burst(f.p.x, f.p.y, "#2a1a14", 8, 180, 0.7, {"g": -60.0, "r": 4.0})
+			shake = maxf(shake, 6)
+		f.t -= dt
+	blasts = blasts.filter(func(f): return f.t > 0)
+	# burning foes keep taking damage for two seconds
+	var all = enemies + [boss] if not bossDead else enemies
+	for e in all:
+		if e.dead or e.burn <= 0: continue
+		e.burn -= dt; e.burnT -= dt
+		if e.burnT <= 0:
+			e.burnT = 0.4; e.hp -= 7; e.barT = 3.0; e.dmgNum.append({"v": 7, "t": 1.0})
+			burst(e.x + e.w / 2, e.y + e.h / 2, "#ffb347", 5, 120, 0.5, {"add": true, "g": -200.0})
+			if e.hp <= 0: killEnemy(e)
+	enemies = enemies.filter(func(e): return not e.dead)
+
+# Tintling's strong attack: one long brush stroke of ink races forward, through every foe in its path.
+# Each foe already painted makes it hit the next one harder, and everyone it touches is slowed.
+func castInkStroke(act) -> void:
+	act.bolt = true
+	var s = shoulder()
+	var dir = Vector2(cos(act.aim), sin(act.aim))
+	strokes.append({"o": Vector2(s.x, s.y) + dir * 26.0, "dir": dir, "len": 0.0, "max": 640.0, "t": 0.75, "hit": {}, "count": 0, "seed": randi() % 997,
+		"dmg": 52 * CH().dmgMul, "side": P.face, "done": false})
+	flashT = maxf(flashT, 0.08); shake = maxf(shake, 8); sfx.play("ink")
+
+func updateStrokes(dt) -> void:
+	for k in strokes:
+		if not k.done:
+			var old = k.len
+			k.len = minf(k.max, k.len + 1500.0 * dt)
+			var head = k.o + k.dir * k.len
+			var pool = enemies + [boss] if (boss.st != "dormant" and not bossDead and not boss.ghostly) else enemies
+			for e in pool:
+				if e.dead or k.hit.has(e.id): continue
+				var mid = Vector2(e.x + e.w / 2, e.y + e.h / 2)
+				var near = Geometry2D.get_closest_point_to_segment(mid, k.o, head)
+				var box_pt = Vector2(clampf(near.x, e.x, e.x + e.w), clampf(near.y, e.y, e.y + e.h))
+				if box_pt.distance_to(near) <= STROKE_WIDTH / 2:
+					k.hit[e.id] = true
+					var dmg = roundi(k.dmg * (1.0 + 0.3 * k.count))  # +30 % per foe already hit
+					k.count += 1
+					e.slow = 2.5
+					hitEnemy(e, dmg, 25, k.side)
+					burst(near.x, near.y, "#2a1a6a", 18, 300, 0.7, {"g": 500.0, "r": 4.0})
+			for sh in shots:
+				if (sh.k == "arrow" or sh.k == "page" or sh.k == "shard") and Geometry2D.get_closest_point_to_segment(Vector2(sh.x, sh.y), k.o, head).distance_to(Vector2(sh.x, sh.y)) < STROKE_WIDTH / 2:
+					sh.dead = true
+			if randf() < 0.8: burst(head.x, head.y, "#1a1250", 2, 160, 0.5, {"g": 600.0, "r": 3.5})
+			# walls and floors stop the brush
+			var wall = false
+			var d = old
+			while d <= k.len and not wall:
+				var q = k.o + k.dir * d
+				if solid(floori(q.x / T), floori(q.y / T)):
+					wall = true; k.len = d
+				d += 16.0
+			if wall or k.len >= k.max:
+				k.done = true
+				var end = k.o + k.dir * k.len
+				burst(end.x, end.y, "#241660", 22, 340, 0.7, {"g": 600.0, "r": 4.0})
+		else:
+			k.t -= dt
+	strokes = strokes.filter(func(k): return k.t > 0)
+
 func bounce(act) -> void:
 	act.bounced = true; P.vy = -520.0; P.airRoll = true; P.coyote = 0.0; P.st = minf(P.maxSt, P.st + 8); shake = maxf(shake, 3)
 	burst(P.x + P.w / 2, P.y + P.h + 14, "#ffffff", 10, 240, 0.25, {"add": true})
@@ -495,6 +763,7 @@ func doHits(act) -> void:
 		if not ok: continue
 		act.hitSet[e.id] = true
 		hitEnemy(e, act.dmg, act.get("poise", 8), sgo(e.x + e.w / 2 - sh.x, P.face))
+		if CH().id == "knight" and P.buffT > 0: burst(e.x + e.w / 2, e.y + e.h / 2, "#ff6a1a", 14, 320, 0.45, {"add": true, "g": 200.0})
 		if act.down and not act.bounced: bounce(act)
 	if act.down and not act.bounced:
 		for p in pts:
@@ -645,7 +914,7 @@ func morgNext(b) -> void:
 func shockwaves(b, n, dmg := 22) -> void:
 	var gy = b.y + b.h - 36
 	for d in [-1, 1]:
-		mkshot({"k": "wave", "x": b.x + b.w / 2 + d * 40 - 17, "y": gy, "w": 34.0, "h": 36.0, "vx": d * 430.0, "dmg": dmg, "life": 1.6, "big": n})
+		mkshot({"k": "wave", "x": b.x + b.w / 2 + d * 40 - 17, "y": gy, "w": 34.0, "h": 36.0, "vx": d * 430.0, "dmg": dmg, "life": 1.6, "big": n, "from": b.x + b.w / 2 + d * 40})
 
 func updateMorgrim(b, dt) -> void:
 	if b.st == "dormant":
@@ -738,7 +1007,7 @@ func updateMorgrim(b, dt) -> void:
 	b.vy = minf(b.vy + 2200 * dt, 1100.0)
 	mv(b, dt)
 func land(b) -> void:
-	flashT = 0.25; shake = 22; sfx.play("slam"); shockwaves(b, 1, 18)
+	flashT = 0.25; shake = 22; sfx.play("slam"); sfx.play("fire"); shockwaves(b, 1, 18)
 	if b.phase == 2: b.waveT = 0.3
 	burst(b.x + b.w / 2, b.y + b.h, "#6a7080", 40, 420, 0.7, {"g": 400.0, "r": 4.0})
 
@@ -1102,7 +1371,9 @@ func update(rdt: float) -> void:
 		return
 	if state == "levelclear":
 		if stateT > 2.8:
-			loadLevel(level + 1); state = "play"; stateT = 0.0
+			if level == TUTORIAL: startChapterOne()
+			else:
+				loadLevel(level + 1); state = "play"; stateT = 0.0
 		return
 	if state == "play" or state == "dead":
 		resetArm -= rdt
@@ -1117,13 +1388,22 @@ func update(rdt: float) -> void:
 		state = "title"; stateT = 0.0; return
 	if freeze > 0:
 		freeze -= rdt; return
+	if level == TUTORIAL and hit(["Enter"]):
+		startChapterOne(); return
 	time += rdt
 
 	updatePlayer(dt)
 	for e in enemies:
-		if not e.dead: updateEnemy(e, dt)
+		if not e.dead:
+			e.slow -= dt
+			updateEnemy(e, dt * 0.45 if e.slow > 0 else slowedDt(e, dt))
 	enemies = enemies.filter(func(e): return not e.dead)
-	if not bossDead: updateBoss(boss, dt)
+	if not bossDead:
+		boss.slow -= dt
+		updateBoss(boss, dt * 0.65 if boss.slow > 0 else slowedDt(boss, dt))  # bosses shake it off better
+	updateInk(dt)
+	updateStrokes(dt)
+	updateBlasts(dt)
 
 	for s in shots:
 		if s.k == "shard" and s.orbit:
@@ -1186,17 +1466,15 @@ func update(rdt: float) -> void:
 
 	for b in pickups:
 		b.ph += dt
-		if overlap(b, P):
-			b.got = true; P.bits += b.v; sfx.play("pick"); burst(b.x + 8, b.y + 8, "#9fd0ff", 8, 140, 0.4, {"add": true})
+		if overlap(b, P) and P.mana < maxCharges():  # a full knight leaves the star for later
+			b.got = true; P.mana += 1; sfx.play("pick"); burst(b.x + 8, b.y + 8, "#9fd0ff", 8, 140, 0.4, {"add": true})
 	pickups = pickups.filter(func(b): return not b.got)
-	if stain != null and overlap(pBox(), {"x": stain.x - 20, "y": stain.y - 40, "w": 40.0, "h": 50.0}):
-		P.bits += stain.v; banner("TINTE ZURÜCKGEWONNEN", "#9fd0ff"); sfx.play("heal"); burst(stain.x, stain.y - 20, "#9fd0ff", 30, 200, 1.2, {"add": true, "home": true, "g": 0.0}); stain = null
-
-	if bossDead and overlap(pBox(), exitDoor) and level < LEVELS.size() - 1:
+	if level == TUTORIAL: updateTutorial()
+	if bossDead and overlap(pBox(), exitDoor) and (level == TUTORIAL or level < 2):
 		state = "levelclear"; stateT = 0.0; sfx.play("rest")
 	elif bossDead and overlap(pBox(), exitDoor):
 		state = "win"; stateT = 0.0; sfx.play("win")
-		lastRank = addScore({"char": CH().id, "name": playerName if playerName != "" else "???", "time": roundf(time * 10) / 10.0, "deaths": deaths, "bits": P.bits, "date": Time.get_unix_time_from_system()})
+		lastRank = addScore({"char": CH().id, "name": playerName if playerName != "" else "???", "time": roundf(time * 10) / 10.0, "deaths": deaths, "date": Time.get_unix_time_from_system()})
 		if best == 0.0 or time < best:
 			best = time; writeSave()
 	var target = P.x + P.w / 2 - VW / 2.0 + P.face * 90

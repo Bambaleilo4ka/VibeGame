@@ -16,15 +16,30 @@ var lvl_vp: SubViewport
 var lvl_proxy: DrawProxy
 var layer_vps := {}
 var layer_tex := {}
+var bake := 1.0  # pre-rendered art resolution relative to 720p
+# new background: one wall that scrolls with the level; sky and moon show only through its windows
+var wall_vp: SubViewport
+var wall_proxy: DrawProxy
+var wall_windows: Array = []  # window centres (world x)
+var wall_deco: Array = []     # centres between windows: statue / banner / bookcase
+const WIN_W := 156.0
+const WIN_TOP := 132.0
+const WIN_BOTTOM := 470.0
 
 func new_cv(node: Node2D) -> Cv:
 	var g = Cv.new(RID(), RID(), glow_rid, font, font_i)
 	g.multi = false; g.cur = node.get_canvas_item()
 	return g
 
+func size_vp(vp: SubViewport, w: int, h: int) -> void:
+	var k = minf(bake, 16000.0 / w)  # stay below the GPU texture size limit
+	vp.size = Vector2i(ceili(w * k), ceili(h * k))
+	vp.size_2d_override = Vector2i(w, h)
+	vp.size_2d_override_stretch = true
+
 func make_vp(w: int, h: int, fn: Callable) -> SubViewport:
 	var vp = SubViewport.new()
-	vp.size = Vector2i(w, h); vp.transparent_bg = true; vp.disable_3d = true
+	size_vp(vp, w, h); vp.transparent_bg = true; vp.disable_3d = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	var pr = DrawProxy.new()
@@ -34,6 +49,7 @@ func make_vp(w: int, h: int, fn: Callable) -> SubViewport:
 	return vp
 
 func setup_art() -> void:
+	bake = clampf(DisplayServer.screen_get_size().y / float(VH), 1.0, 2.0)
 	layer_vps["far"] = make_vp(BW, VH, func(n): _layer_far(new_cv(n)))
 	layer_vps["mid"] = make_vp(BW, VH, func(n): _layer_mid(new_cv(n)))
 	layer_vps["near"] = make_vp(BW, VH, func(n): _layer_near(new_cv(n)))
@@ -45,13 +61,25 @@ func setup_art() -> void:
 	lvl_proxy = DrawProxy.new()
 	lvl_vp.add_child(lvl_proxy)
 	add_child(lvl_vp)
+	wall_vp = SubViewport.new()
+	wall_vp.transparent_bg = true; wall_vp.disable_3d = true
+	wall_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	wall_proxy = DrawProxy.new()
+	wall_vp.add_child(wall_proxy)
+	add_child(wall_vp)
 
 func prerender_level(i) -> void:
 	var th = THEMES[LEVELS[i].theme]
-	lvl_vp.size = Vector2i(int(COLS * T), int(ROWS * T))
+	size_vp(lvl_vp, int(COLS * T), int(ROWS * T))
 	lvl_proxy.fn = func(n): _draw_level(new_cv(n), th)
 	lvl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	lvl_proxy.queue_redraw()
+	_plan_wall()
+	var key = LEVELS[i].theme
+	size_vp(wall_vp, int(COLS * T), VH)
+	wall_proxy.fn = func(n): _draw_wall(new_cv(n), key)
+	wall_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	wall_proxy.queue_redraw()
 
 func shade(hex: String, k: float) -> Color:
 	var c = Color(hex)
@@ -256,3 +284,145 @@ func _layer_lib(g: Cv) -> void:
 				var q = k / 14.0
 				g.beginPath(); g.moveTo(l + 30 * q, top + (VH - top) * q); g.lineTo(l + 26 + 30 * q, top + (VH - top) * q); g.stroke()
 		x += 340
+
+# ===================================================================== new background wall
+func torch_xs() -> Array:
+	var out = []
+	for e in ENTS:
+		if e.t == "t": out.append(e.x * T + T / 2)
+	return out
+
+# windows go where no torch hangs, so every torch has stone behind it
+func _plan_wall() -> void:
+	wall_windows = []; wall_deco = []
+	var torch = torch_xs()
+	var x = 300.0
+	var width = COLS * T
+	while x < width - 220:
+		if torch.all(func(t): return absf(t - x) > WIN_W / 2 + 50):
+			wall_windows.append(x); x += 520.0
+		else:
+			x += 60.0
+	for i in range(wall_windows.size() - 1):
+		var mid = (wall_windows[i] + wall_windows[i + 1]) / 2.0
+		if torch.all(func(t): return absf(t - mid) > 90): wall_deco.append(mid)
+
+func _arch(x: float) -> Array:  # pointed arch, left foot to right foot
+	var pts = []
+	var hw = WIN_W / 2; var spring = WIN_TOP + 96
+	for i in range(11):
+		var t = i / 10.0
+		pts.append(Vector2(x - hw, spring).lerp(Vector2(x - hw, WIN_TOP + 22), t).lerp(Vector2(x - hw, WIN_TOP + 22).lerp(Vector2(x, WIN_TOP), t), t))
+	for i in range(1, 11):
+		var t = i / 10.0
+		pts.append(Vector2(x, WIN_TOP).lerp(Vector2(x + hw, WIN_TOP + 22), t).lerp(Vector2(x + hw, WIN_TOP + 22).lerp(Vector2(x + hw, spring), t), t))
+	return pts
+
+func _draw_wall(g: Cv, key: String) -> void:
+	var C = {"krypta": ["#1b2030", "#222839", "#2c3347", "#3a4259"], "biblio": ["#1d1510", "#251b13", "#332519", "#4a3622"],
+		"glocke": ["#1a222a", "#212c35", "#2c3944", "#3b4a57"]}[key]
+	var width = COLS * T
+	# solid wall, leaving the window openings free
+	var from = 0.0
+	for wx in wall_windows:
+		var l = wx - WIN_W / 2; var r = wx + WIN_W / 2
+		g.fillStyle = C[0]; g.fillRect(from, 0, l - from, VH)
+		g.fillRect(l, 0, WIN_W, WIN_TOP); g.fillRect(l, WIN_BOTTOM, WIN_W, VH - WIN_BOTTOM)
+		var arch = _arch(wx)
+		for side in [0, 1]:  # the stone between arch and the square above it
+			g.beginPath(); g.moveTo(l if side == 0 else r, WIN_TOP)
+			var part = arch.slice(0, 11) if side == 0 else arch.slice(10, 21)
+			if side == 1: part.reverse()
+			g.lineTo(wx, WIN_TOP)
+			part.reverse()
+			for p in part: g.lineTo(p.x, p.y)
+			g.closePath(); g.fill()
+		from = r
+	g.fillStyle = C[0]; g.fillRect(from, 0, width - from, VH)
+	# stone blocks (skipped around windows)
+	var row = 0
+	var y = 84.0
+	while y < 640:
+		var x = -float(row % 2) * 44.0
+		while x < width:
+			var free = true
+			for wx in wall_windows:
+				if x + 86 > wx - WIN_W / 2 - 14 and x < wx + WIN_W / 2 + 14 and y + 34 > WIN_TOP - 14 and y < WIN_BOTTOM + 18:
+					free = false; break
+			if free:
+				var h = hsh(x + 977, row)
+				if h > 0.35:
+					g.fillStyle = C[1]; g.fillRect(x + 2, y + 2, 84, 31)
+					g.fillStyle = rgba(255, 255, 255, 0.025); g.fillRect(x + 2, y + 2, 84, 2)
+				g.fillStyle = rgba(0, 0, 0, 0.28); g.fillRect(x + 2, y + 32, 84, 2); g.fillRect(x + 86, y + 2, 2, 32)
+			x += 88.0
+		y += 35.0; row += 1
+	# window frames, glass bars and sills
+	for wx in wall_windows:
+		var arch = _arch(wx)
+		g.strokeStyle = C[2]; g.lineWidth = 14; g.beginPath(); g.moveTo(wx - WIN_W / 2, WIN_BOTTOM)
+		for p in arch: g.lineTo(p.x, p.y)
+		g.lineTo(wx + WIN_W / 2, WIN_BOTTOM); g.stroke()
+		g.strokeStyle = C[3]; g.lineWidth = 2; g.beginPath(); g.moveTo(wx - WIN_W / 2 + 7, WIN_BOTTOM)
+		for p in arch: g.lineTo(wx + (p.x - wx) * 0.91, p.y + 7)
+		g.lineTo(wx + WIN_W / 2 - 7, WIN_BOTTOM); g.stroke()
+		g.fillStyle = C[2]; g.fillRect(wx - 3, WIN_TOP + 4, 6, WIN_BOTTOM - WIN_TOP - 4)
+		g.fillRect(wx - WIN_W / 2, WIN_TOP + 128, WIN_W, 5); g.fillRect(wx - WIN_W / 2, WIN_TOP + 230, WIN_W, 5)
+		g.strokeStyle = C[2]; g.lineWidth = 5; g.beginPath(); g.arc(wx, WIN_TOP + 74, 24, 0, 7); g.stroke()
+		g.fillStyle = C[2]; g.fillRect(wx - WIN_W / 2 - 16, WIN_BOTTOM, WIN_W + 32, 14)
+		g.fillStyle = C[3]; g.fillRect(wx - WIN_W / 2 - 16, WIN_BOTTOM, WIN_W + 32, 3)
+	# decoration between the windows
+	for i in range(wall_deco.size()):
+		var dx = wall_deco[i]
+		if key == "biblio": _wall_bookcase(g, dx)
+		elif i % 2 == 0: _wall_niche(g, dx, C)
+		else: _wall_banner(g, dx)
+	# stone columns that carry the torches
+	for tx in torch_xs():
+		g.fillStyle = rgba(0, 0, 0, 0.3); g.fillRect(tx + 28, 96, 10, 540)
+		g.fillStyle = C[2]; g.fillRect(tx - 28, 96, 56, 540)
+		g.fillStyle = C[3]; g.fillRect(tx - 28, 96, 6, 540)
+		g.fillStyle = rgba(0, 0, 0, 0.25); g.fillRect(tx + 16, 96, 12, 540)
+		var yy = 130.0
+		while yy < 620:
+			g.fillStyle = rgba(0, 0, 0, 0.3); g.fillRect(tx - 28, yy, 56, 2); yy += 52
+		g.fillStyle = C[3]; g.fillRect(tx - 38, 96, 76, 10); g.fillRect(tx - 34, 106, 68, 8)
+		g.fillStyle = C[2]; g.fillRect(tx - 36, 566, 72, 70); g.fillStyle = C[3]; g.fillRect(tx - 36, 566, 72, 4)
+	# cornice under the ceiling
+	g.fillStyle = C[2]; g.fillRect(0, 80, width, 16)
+	g.fillStyle = C[3]; g.fillRect(0, 93, width, 3)
+	var shadow = g.createLinearGradient(0, 96, 0, 170); shadow.addColorStop(0, rgba(0, 0, 0, 0.45)); shadow.addColorStop(1, rgba(0, 0, 0, 0))
+	g.fillStyle = shadow; g.fillRect(0, 96, width, 74)
+
+func _wall_niche(g: Cv, x: float, C: Array) -> void:  # a hooded statue in an alcove
+	g.fillStyle = "#0e111b"; g.beginPath(); g.moveTo(x - 46, 560); g.lineTo(x - 46, 330); g.quadraticCurveTo(x - 40, 276, x, 262); g.quadraticCurveTo(x + 40, 276, x + 46, 330); g.lineTo(x + 46, 560); g.closePath(); g.fill()
+	g.strokeStyle = C[2]; g.lineWidth = 7; g.stroke()
+	g.fillStyle = C[1]; g.fillRect(x - 30, 520, 60, 40); g.fillStyle = C[2]; g.fillRect(x - 36, 512, 72, 10)
+	g.fillStyle = C[2]; g.beginPath(); g.moveTo(x - 24, 512); g.quadraticCurveTo(x - 30, 420, x - 14, 382); g.quadraticCurveTo(x, 350, x + 14, 382); g.quadraticCurveTo(x + 30, 420, x + 24, 512); g.closePath(); g.fill()
+	g.fillStyle = "#0a0c13"; g.beginPath(); g.ellipse(x, 390, 8, 11, 0, 0, 7); g.fill()
+	g.fillStyle = C[3]; g.fillRect(x - 2.5, 420, 5, 92); g.fillRect(x - 14, 430, 28, 5)
+
+func _wall_banner(g: Cv, x: float) -> void:
+	g.fillStyle = "#6a5326"; g.fillRect(x - 40, 128, 80, 7)
+	g.fillStyle = "#38161b"; g.beginPath(); g.moveTo(x - 32, 135); g.lineTo(x + 32, 135)
+	for i in range(7): g.lineTo(x + 32 - i * 64.0 / 6.0, 400 - (i % 2) * 30)
+	g.closePath(); g.fill()
+	g.fillStyle = rgba(0, 0, 0, 0.25); g.fillRect(x - 14, 135, 8, 236); g.fillRect(x + 12, 135, 6, 236)
+	g.strokeStyle = "#7a6030"; g.lineWidth = 3; g.beginPath(); g.arc(x, 220, 17, 0, 7); g.stroke()
+	g.beginPath(); g.moveTo(x, 196); g.lineTo(x, 250); g.stroke()
+
+func _wall_bookcase(g: Cv, x: float) -> void:
+	var cols = ["#3a1a14", "#1e2a1a", "#2a2238", "#3a2c14", "#14222e"]
+	var w = 190.0; var l = x - w / 2; var top = 150.0
+	g.fillStyle = "#100b08"; g.fillRect(l, top, w, 600 - top)
+	g.fillStyle = "#35261a"; g.fillRect(l - 9, top - 14, w + 18, 16); g.fillRect(l - 5, top, 7, 600 - top); g.fillRect(l + w - 2, top, 7, 600 - top)
+	var yy = top + 10
+	while yy < 560:
+		g.fillStyle = "#2a1d12"; g.fillRect(l + 2, yy + 38, w - 4, 6)
+		var bx = l + 8
+		while bx < l + w - 18:
+			var bw = 6 + hsh(bx, yy) * 8; var bh = 24 + hsh(yy, bx) * 12
+			g.fillStyle = cols[floori(hsh(bx, yy + 3) * 5)]; g.fillRect(bx, yy + 38 - bh, bw, bh)
+			g.fillStyle = rgba(200, 170, 90, 0.16); g.fillRect(bx, yy + 42 - bh, bw, 1.5)
+			bx += bw + 1 + (12 if hsh(bx, 1) > 0.88 else 0)
+		yy += 46

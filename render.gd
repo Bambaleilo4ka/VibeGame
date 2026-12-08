@@ -25,7 +25,8 @@ void fragment() {
 const INK := "#2a1d12"
 const RED_INK := "#7a1f12"
 
-var logo_tex: Texture2D
+var classic := false  # F2: show the original sprites
+var old_bg := false   # F3: show the original background
 var cvW: Cv
 var cvU: Cv
 var world_root: RID
@@ -61,7 +62,7 @@ func setup_render() -> void:
 	var vi = Image.create(160, 90, false, Image.FORMAT_RGBA8)
 	for yy in range(90):
 		for xx in range(160):
-			var d = Vector2((xx + 0.5) * 8 - VW / 2.0, (yy + 0.5) * 8 - VH / 2.0).length()
+			var d = Vector2((xx + 0.5) * 8 - 640.0, (yy + 0.5) * 8 - VH / 2.0).length()
 			var a = clampf((d - VH * 0.3) / (VH * 0.95 - VH * 0.3), 0, 1) * 0.7
 			vi.set_pixel(xx, yy, Color(0, 0, 0, a))
 	vig_tex = ImageTexture.create_from_image(vi)
@@ -78,8 +79,30 @@ func setup_render() -> void:
 	RenderingServer.canvas_item_set_z_index(ui_root, 4000)
 	cvW = Cv.new(world_root, add_material.get_rid(), glow_rid, font, font_i)
 	cvU = Cv.new(ui_root, add_material.get_rid(), glow_rid, font, font_i)
-	logo_tex = load("res://school_logo.png")
 	setup_art()
+
+# ===================================================================== school logo
+# The crest lives in school_logo.svg (vector). It is rasterised at runtime with Godot's SVG renderer at the
+# exact on-screen pixel size (re-done for each size / window scale), so it stays sharp everywhere.
+# school_logo.svg.import uses the "keep" importer, so exported builds ship the .svg file as-is.
+const LOGO_SVG := "res://school_logo.svg"
+const LOGO_W := 919.0
+const LOGO_H := 857.0
+var logo_svg := ""
+var logo_cache := {}
+
+func screen_scale() -> float:
+	var ws = DisplayServer.window_get_size()
+	return maxf(0.25, minf(ws.x / float(VW), ws.y / float(VH)))
+
+func logoTex(w: float) -> RID:
+	var pw = maxi(8, roundi(w * screen_scale()))
+	if not logo_cache.has(pw):
+		if logo_svg == "": logo_svg = FileAccess.get_file_as_string(LOGO_SVG)
+		var im = Image.new()
+		if logo_svg == "" or im.load_svg_from_string(logo_svg, pw / LOGO_W) != OK: return RID()
+		logo_cache[pw] = ImageTexture.create_from_image(im)
+	return logo_cache[pw].get_rid()
 
 # ===================================================================== helpers
 func cc(col, fl):
@@ -110,31 +133,34 @@ func rough(x, y, w, h, seed, amp := 3.0) -> void:
 	for i in range(m - 1, 0, -1): ctx.lineTo(x + (hsh(seed + 3, i) - 0.5) * amp * 2, y + h * i / m)
 	ctx.closePath()
 var parch_cache := {}
-func parchment(x, y, w, h, seed := 1, alpha := 0.96) -> void:
-	var key = "%d_%d_%d_%d" % [int(w), int(h), seed, int(alpha * 100)]
+func parchment(x, y, w, h, seed := 1, alpha := 0.96, flat := false) -> void:
+	var key = "%d_%d_%d_%d_%d" % [int(w), int(h), seed, int(alpha * 100), int(flat)]
 	if not parch_cache.has(key):
 		var pw = int(w) + 48; var ph = int(h) + 48
 		var vp = make_vp(pw, ph, func(n):
 			var saved = ctx
 			ctx = new_cv(n)
-			_parchment_raw(24.0, 24.0, int(w), int(h), seed)
+			_parchment_raw(24.0, 24.0, int(w), int(h), seed, 0.96, flat)
 			ctx = saved)
 		parch_cache[key] = vp
 	var vp2: SubViewport = parch_cache[key]
 	ctx.save(); ctx.globalAlpha *= alpha
-	ctx.image(vp2.get_texture().get_rid(), Rect2(x - 24, y - 24, vp2.size.x, vp2.size.y))
+	ctx.image(vp2.get_texture().get_rid(), Rect2(x - 24, y - 24, vp2.size_2d_override.x, vp2.size_2d_override.y))
 	ctx.restore()
-func _parchment_raw(x, y, w, h, seed := 1, alpha := 0.96) -> void:
+func _parchment_raw(x, y, w, h, seed := 1, alpha := 0.96, flat := false) -> void:
 	ctx.save(); ctx.globalAlpha = 1.0
-	for k in [[8, 0.10], [4, 0.14], [0, 0.26]]:
+	for k in [] if flat else [[8, 0.10], [4, 0.14], [0, 0.26]]:
 		ctx.save(); ctx.translate(0, 5); rough(x - k[0], y - k[0], w + k[0] * 2, h + k[0] * 2, seed, 3.5); ctx.fillStyle = rgba(0, 0, 0, k[1]); ctx.fill(); ctx.restore()
 	rough(x, y, w, h, seed, 3.5)
 	var g = ctx.createLinearGradient(x, y, x + w * 0.35, y + h); g.addColorStop(0, "#e6d8b4"); g.addColorStop(1, "#c4ab7d")
-	ctx.fillStyle = g; ctx.fill(); ctx.clip()
+	ctx.fillStyle = g; ctx.fill()
+	if flat:
+		ctx.strokeStyle = "#8a7048"; ctx.lineWidth = 2; ctx.stroke()
+	ctx.clip()
 	var e = Color(90 / 255.0, 50 / 255.0, 15 / 255.0, 0.32)
 	var z = Color(90 / 255.0, 50 / 255.0, 15 / 255.0, 0.0)
 	var bw = minf(26.0, minf(w, h) * 0.4)
-	for r in [[x - 10, y - 10, w + 20, bw + 10, 0], [x - 10, y + h - bw, w + 20, bw + 10, 1], [x - 10, y - 10, bw + 10, h + 20, 2], [x + w - bw, y - 10, bw + 10, h + 20, 3]]:
+	for r in [] if flat else [[x - 10, y - 10, w + 20, bw + 10, 0], [x - 10, y + h - bw, w + 20, bw + 10, 1], [x - 10, y - 10, bw + 10, h + 20, 2], [x + w - bw, y - 10, bw + 10, h + 20, 3]]:
 		var gg
 		if r[4] == 0: gg = ctx.createLinearGradient(0, r[1], 0, r[1] + r[3])
 		elif r[4] == 1: gg = ctx.createLinearGradient(0, r[1] + r[3], 0, r[1])
@@ -145,10 +171,10 @@ func _parchment_raw(x, y, w, h, seed := 1, alpha := 0.96) -> void:
 	for i in range(4):
 		ctx.fillStyle = rgba(110, 70, 30, 0.08); ctx.beginPath(); ctx.ellipse(x + hsh(seed, i + 9) * w, y + hsh(i + 9, seed) * h, 10 + hsh(i, seed) * 24, 6 + hsh(seed, i) * 12, 0, 0, 7); ctx.fill()
 	ctx.restore()
-func prompt(x, y, t) -> void:
-	ctx.setfont(19)
-	var w = ctx.measure(t) + 40
-	parchment(x - w / 2, y - 19, w, 38, int(round(x)) % 97)
+func prompt(x, y, t, flat := false) -> void:
+	ctx.setfont(19); ctx.spacing = 1.0
+	var w = ctx.measure(t) + 40; ctx.spacing = 0.0
+	parchment(x - w / 2, y - 19, w, 38, int(w) % 97, 0.96, flat)  # seed from width: panels are cached
 	inkTxt(t, x, y + 1, 19, INK, "center", 1)
 func glowAt(x, y, r, c) -> void: ctx.glow(x, y, r, c)
 func brass(x0, x1):
@@ -175,7 +201,9 @@ func vial(x, y, full, s := 1.0) -> void:
 # ===================================================================== backdrop
 func drawLayer(key, par) -> void:
 	var ox = -fposmod(cam.x * par, BW)
-	ctx.image(layer_tex[key], Rect2(ox, 0, BW, VH)); ctx.image(layer_tex[key], Rect2(ox + BW, 0, BW, VH))
+	var x = ox
+	while x < VW:
+		ctx.image(layer_tex[key], Rect2(x, 0, BW, VH)); x += BW
 func drawSky() -> void:
 	var g = ctx.createLinearGradient(0, 0, 0, VH)
 	g.addColorStop(0, "#070912"); g.addColorStop(0.45, "#141a2a"); g.addColorStop(0.8, "#261e16"); g.addColorStop(1, "#18120d")
@@ -185,10 +213,28 @@ func drawSky() -> void:
 	ctx.fillStyle = "#050507"; circ(ex, ey, 62)
 	for k in [[16.0, 0.06], [9.0, 0.10], [2.5, 0.75]]:
 		ctx.strokeStyle = rgba(240, 200, 140, k[1]); ctx.lineWidth = k[0]; ctx.beginPath(); ctx.arc(ex, ey, 63, 0, 7); ctx.stroke()
+# the wall scrolls with the level, so torches and banners stay put on it
+func drawWall() -> void:
+	for wx in wall_windows:  # a pale night sky behind each opening
+		var x = wx - cam.x
+		if x < -120 or x > VW + 120: continue
+		var sky = ctx.createLinearGradient(0, WIN_TOP, 0, WIN_BOTTOM); sky.addColorStop(0, rgba(110, 140, 200, 0.34)); sky.addColorStop(1, rgba(120, 130, 170, 0.12))
+		ctx.fillStyle = sky; ctx.fillRect(x - WIN_W / 2, WIN_TOP, WIN_W, WIN_BOTTOM - WIN_TOP)
+	var k = Vector2(wall_vp.size) / Vector2(wall_vp.size_2d_override)
+	var sx = maxf(0.0, floorf(cam.x)); var sw = minf(VW + 2, COLS * T - sx)
+	ctx.image(wall_vp.get_texture().get_rid(), Rect2(sx - cam.x, 0, sw, VH), Rect2(sx * k.x, 0, sw * k.x, VH * k.y))
+	ctx.save(); ctx.globalCompositeOperation = "lighter"  # moonlight falling in through each window
+	for wx in wall_windows:
+		var x = wx - cam.x
+		if x < -400 or x > VW + 120: continue
+		var g = ctx.createLinearGradient(x, WIN_TOP + 60, x + 120, 600); g.addColorStop(0, rgba(150, 175, 215, 0.11)); g.addColorStop(1, rgba(150, 175, 215, 0))
+		ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - WIN_W / 2, WIN_TOP + 60); ctx.lineTo(x + WIN_W / 2, WIN_TOP + 60); ctx.lineTo(x + WIN_W / 2 + 170, 600); ctx.lineTo(x - 10, 600); ctx.fill()
+	ctx.restore()
+
 func drawRays() -> void:
 	ctx.save(); ctx.globalCompositeOperation = "lighter"
 	var ox = -fposmod(cam.x * 0.3, BW)
-	for rep in [0, BW]:
+	for rep in [0, BW, BW * 2]:
 		for w in WINDOWS:
 			var x = w.x + ox + rep
 			if x < -400 or x > VW + 100: continue
@@ -227,6 +273,10 @@ func drawShrine(s) -> void:
 	ctx.strokeStyle = "#c89a5a" if s.lit else "#5a5040"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y - 20, 4, 0, 7); ctx.moveTo(x - 9, y - 20); ctx.lineTo(x + 9, y - 20); ctx.stroke()
 	var near = state == "play" and absf(P.x + P.w / 2 - s.x) < 50 and absf(P.y + P.h - s.y) < 20 and P.act == null
 	if near: prompt(x, y - 150, "↑  Rasten")
+func drawPickup(b) -> void:
+	var x = b.x + 8 - cam.x; var y = b.y + 8 + sin(b.ph * 2.5) * 4
+	ctx.fillStyle = "#e6f3ff"; circ(x, y, 3); eye(x, y, 26, rgba(140, 200, 255, 0.55))
+
 func drawGate() -> void:
 	if not gateClosed and bossDead: return
 	var x = GATE_COL * T - cam.x
@@ -255,8 +305,53 @@ func drawBanners() -> void:
 		ctx.lineTo(x + sw, 292); ctx.lineTo(x - 54 + sw, 262); ctx.closePath(); ctx.fill()
 		ctx.strokeStyle = "#8a7550"; ctx.lineWidth = 2; ctx.stroke()
 		ctx.save(); ctx.globalAlpha = 0.85
-		ctx.image(logo_tex.get_rid(), Rect2(x - 44 + sw * 0.6, 112, 88, 82))
+		var lt = logoTex(96)
+		if lt.is_valid(): ctx.image(lt, Rect2(x - 48 + sw * 0.6, 108, 96, 96 * LOGO_H / LOGO_W))
 		ctx.restore()
+
+func drawBarriers() -> void:
+	if level != TUTORIAL: return
+	for g in TUT_GATES:
+		var x = g.col * T - cam.x
+		if tut[g.key] or x < -80 or x > VW + 80: continue
+		ctx.save(); ctx.globalCompositeOperation = "lighter"
+		for i in range(6):
+			glowAt(x + 20, 80 + i * 90 + sin(stateT * 1.5 + i) * 20, 70, rgba(150, 190, 255, 0.28))
+		ctx.restore()
+		ctx.fillStyle = rgba(170, 200, 255, 0.22); ctx.fillRect(x, 80, T, 520)
+func keyW(k: String) -> float:
+	ctx.setfont(17)
+	return ctx.measure(k) + 8 if k in ["oder", "+"] else maxf(34.0, ctx.measure(k) + 20)
+# parchment sign: title, keys drawn as ink key caps, one short hint
+func drawSigns() -> void:
+	if level != TUTORIAL: return
+	for st in TUT_STEPS:
+		var x = (st.from + 6) * T - cam.x
+		if x < -220 or x > VW + 220: continue
+		var done = st.gate != "" and tut[st.gate]
+		var row = 0.0
+		for k in st.keys: row += keyW(k) + 8
+		ctx.setfont(24); ctx.spacing = 2.0
+		var w = ctx.measure(st.title); ctx.spacing = 0.0
+		w = ceilf(maxf(220.0, maxf(w, row) + 56))
+		var y = 190.0
+		parchment(x - w / 2, y, w, 124, 11 + int(w) % 31, 1.0, true)
+		var title = st.title
+		if st.gate == "heavy": title = "Feuerschlag" if CH().element == "fire" else "Tintenstrich"
+		inkTxt(title, x, y + 25, 24, "#2f5a2a" if done else RED_INK, "center", 2)
+		var kx = x - (row - 8) / 2.0
+		for k in st.keys:
+			var kw = keyW(k)
+			if k in ["oder", "+"]: inkTxt(k, kx + kw / 2, y + 63, 15, "#6a5236")
+			else:
+				ctx.fillStyle = "#f4ead0"; ctx.beginPath(); ctx.roundRect(kx, y + 48, kw, 30, 5); ctx.fill()
+				ctx.strokeStyle = "#8a7048"; ctx.lineWidth = 1.5; ctx.stroke()
+				inkTxt(k, kx + kw / 2, y + 63, 17, INK)
+			kx += kw + 8
+		var hint = st.hint
+		if st.gate == "ability": hint = "Sense erglüht" if CH().element == "fire" else "Tintenklinge"
+		inkTxt("✓ geschafft" if done else hint, x, y + 103, 16, "#2f5a2a" if done else "#5a4632", "center", 1)
+	prompt(VW / 2.0, VH - 30, "ENTER: überspringen", true)
 
 func drawDoor() -> void:
 	var d = exitDoor; var x = d.x - cam.x
@@ -320,7 +415,10 @@ func drawKnight(pp, camx, t) -> void:
 	ctx.strokeStyle = "#8a8a9c"; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx + f, y + 4, 20, 4.5, 0, PI, 0); ctx.stroke()
 	ctx.strokeStyle = "#1a1210"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx, y - 9); ctx.lineTo(cx, y - 13); ctx.stroke()
 	var k = 0.4 + 0.6 * hpk
-	var fh = (11 + sin(t * 14) * 1.6 + sin(t * 9.3) * 1) * k
+	var heat = 0.0; var charging = A != null and A.type == "charge"
+	if charging: heat = clampf(A.t / A.dur, 0, 1)
+	elif pp.get("buffT", 0.0) > 0: heat = clampf(pp.buffT, 0, 1)
+	var fh = (11 + sin(t * 14) * 1.6 + sin(t * 9.3) * 1) * k * (1.0 + (1.8 * heat if charging else 0.35 * heat))
 	var lean = clampf(-vx / 320, -1, 1) * 6 + sin(t * 5) * 1
 	var by = y - 12
 	for fl in [[5 * k, fh, "#ff5a3a" if hpk < 0.3 else "#ff8a2a"], [3.4 * k, fh * 0.7, "#ffd166"], [1.8 * k, fh * 0.42, "#fff6d8"]]:
@@ -335,7 +433,7 @@ func drawKnight(pp, camx, t) -> void:
 		ctx.save(); ctx.globalCompositeOperation = "lighter"
 		for i in range(5):
 			var from = A.s0 + (ang - A.s0) * (i / 5.0)
-			ctx.strokeStyle = rgba(255, 215, 170, 0.06 + i * 0.06); ctx.lineWidth = 22 - i * 3
+			ctx.strokeStyle = rgba(255, 215, 170, 0.06 + i * 0.06).lerp(rgba(255, 110, 30, 0.1 + i * 0.08), heat); ctx.lineWidth = 22 - i * 3
 			ctx.beginPath(); ctx.arc(sx, sy, L + 14, minf(from, ang), maxf(from, ang)); ctx.stroke()
 		ctx.restore()
 	ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang)
@@ -346,7 +444,8 @@ func drawKnight(pp, camx, t) -> void:
 		ctx.beginPath(); ctx.moveTo(gx, -2.5); ctx.lineTo(gx + 2, 2.5); ctx.stroke()
 	var side = (signf(A.s1 - A.s0) if signf(A.s1 - A.s0) != 0 else 1.0) if (A != null and A.type == "atk") else 1.0
 	ctx.save(); ctx.translate(L, 0); ctx.scale(1, side)
-	var bl = ctx.createLinearGradient(0, 0, -30, 44); bl.addColorStop(0, "#f2f5fa"); bl.addColorStop(1, "#5e6674")
+	var bl = ctx.createLinearGradient(0, 0, -30, 44)
+	bl.addColorStop(0, Color("#f2f5fa").lerp(Color("#fff3b8"), heat)); bl.addColorStop(1, Color("#5e6674").lerp(Color("#d8320c"), heat))
 	ctx.fillStyle = bl; ctx.beginPath(); ctx.moveTo(3, -3); ctx.quadraticCurveTo(12, 24, -28, 46); ctx.quadraticCurveTo(-6, 24, -4, 3); ctx.closePath(); ctx.fill()
 	ctx.strokeStyle = rgba(15, 15, 25, 0.6); ctx.lineWidth = 1; ctx.stroke()
 	ctx.strokeStyle = rgba(255, 255, 255, 0.75); ctx.beginPath(); ctx.moveTo(4, 1); ctx.quadraticCurveTo(12, 24, -26, 45); ctx.stroke()
@@ -356,6 +455,10 @@ func drawKnight(pp, camx, t) -> void:
 	ctx.fillStyle = "#ffcf6a"; ctx.fillRect(L - 8, -12.5 * side, 4, 6 * side)
 	ctx.restore()
 	eye(sx + cos(ang) * (L - 6) + sin(ang) * 9 * side, sy + sin(ang) * (L - 6) - cos(ang) * 9 * side, 20, rgba(255, 190, 90, 0.55))
+	if heat > 0:
+		# red-hot blade glows (pulses slightly while the buff runs)
+		var gx = sx + cos(ang) * (L - 4) + sin(ang) * 18 * side; var gy = sy + sin(ang) * (L - 4) - cos(ang) * 18 * side
+		eye(gx, gy, 30 + 14 * heat + sin(t * 9) * 3, rgba(255, 90, 20, 0.55 * heat))
 	ctx.restore()
 
 func drawTintling(pp, camx, t) -> void:
@@ -406,8 +509,33 @@ func drawTintling(pp, camx, t) -> void:
 	var bg = ctx.createLinearGradient(0, -3, 0, 3); bg.addColorStop(0, "#f0f4fa"); bg.addColorStop(1, "#8e9aac")
 	ctx.fillStyle = bg; ctx.beginPath(); ctx.moveTo(7, -3); ctx.lineTo(ln - 8, -2.5); ctx.lineTo(ln, 0); ctx.lineTo(ln - 8, 2.5); ctx.lineTo(7, 3); ctx.fill()
 	ctx.fillStyle = "#141a2e"; ctx.beginPath(); ctx.moveTo(ln - 10, -1); ctx.lineTo(ln, 0); ctx.lineTo(ln - 10, 1); ctx.fill()
+	var bt = pp.get("buffT", 0.0)
+	if bt > 0:
+		# ink creeps from the guard to the tip, then drips off as the buff runs out
+		var coat = clampf((7.0 - bt) / 0.35, 0, 1) * clampf(bt / 0.6, 0, 1)
+		var e = 7 + (ln - 7) * coat
+		ctx.fillStyle = "#0b0f24"; ctx.beginPath(); ctx.moveTo(7, -4.2); ctx.lineTo(e - 4, -3.6)
+		for i in range(4): ctx.lineTo(e - 4 - i * (e - 11) / 4.0, 3.6 + (2.5 + sin(t * 3 + i) * 1.2) * float(i % 2 == 0))
+		ctx.lineTo(7, 4.2); ctx.closePath(); ctx.fill()
+		ctx.fillStyle = rgba(110, 140, 255, 0.55); ctx.fillRect(9, -3, maxf(0.0, e - 14), 1.2)
 	ctx.restore()
+	if bt > 0: eye(sx + cos(ang) * ln * 0.7, sy + sin(ang) * ln * 0.7, 18, rgba(80, 110, 255, 0.35))
 	ctx.restore()
+
+func slowTint(e) -> Color:
+	if e.is_empty() or e.get("slowT", 0.0) <= 0: return Color.WHITE
+	return Color.WHITE.lerp(Color(0.38, 0.42, 0.6), clampf(e.slowT / 0.5, 0, 1))
+
+func drawInk() -> void:
+	for d in inkDrops:
+		var x = d.x - cam.x
+		if x < -20 or x > VW + 20: continue
+		ctx.save(); ctx.translate(x, d.y); ctx.rotate(atan2(d.vy, d.vx))
+		ctx.fillStyle = rgba(90, 120, 255, 0.45); ell(0, 0, d.r * 2.0 + 1.5, d.r + 1.5)
+		ctx.fillStyle = "#0b0f24"; ell(0, 0, d.r * 1.7, d.r)
+		ctx.fillStyle = rgba(150, 175, 255, 0.85); circ(d.r * 0.5, -d.r * 0.35, d.r * 0.35)
+		ctx.restore()
+		eye(x, d.y, 14, rgba(80, 110, 255, 0.35))
 
 func drawPlayer() -> void:
 	if state == "dead": return
@@ -467,6 +595,9 @@ func drawEnemy(e) -> void:
 		ctx.strokeStyle = "#1c1410"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx - 2, y + 3); ctx.quadraticCurveTo(cx - 8, y - 6, cx - 12, y - 4); ctx.moveTo(cx + 2, y + 3); ctx.quadraticCurveTo(cx + 8, y - 6, cx + 12, y - 4); ctx.stroke()
 		eye(cx, y + 10, 30, rgba(255, 130, 50, 0.55))
 	ctx.restore()
+	drawEnemyBar(e, cx, y)
+
+func drawEnemyBar(e, cx, y) -> void:
 	if e.barT > 0 and e.hp > 0:
 		var w = 50.0; var bx2 = cx - w / 2; var by2 = y - 18
 		ctx.save(); ctx.globalAlpha = minf(1.0, e.barT)
@@ -745,8 +876,9 @@ func drawShots() -> void:
 			ctx.fillStyle = "#6a3a2a"; ctx.fillRect(-15, -3, 5, 6)
 			ctx.restore()
 		else:
-			ctx.save(); ctx.globalCompositeOperation = "lighter"
-			ctx.glowE(x + s.w / 2, s.y + s.h - 14, 50, 50, rgba(255, 170, 90, 0.9)); ctx.restore()
+			if classic:  # the new mode draws these as fire, after the lighting (see drawWaves)
+				ctx.save(); ctx.globalCompositeOperation = "lighter"
+				ctx.glowE(x + s.w / 2, s.y + s.h - 14, 50, 50, rgba(255, 170, 90, 0.9)); ctx.restore()
 			eye(x + s.w / 2, s.y + s.h - 10, 80, rgba(255, 140, 60, 0.5))
 
 # ===================================================================== lighting
@@ -817,14 +949,17 @@ func hud() -> void:
 		var gold2 = func(y0, y1):
 			var g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, "#fff1b8"); g.addColorStop(0.4, "#d9a940"); g.addColorStop(1, "#5a3a10"); return g
 		ctx.fillStyle = gold2.call(baseY + 8, baseY + 20); ell(cx0, baseY + 14, 24, 6)
-		ctx.fillRect(cx0 - 5, baseY + 4, 10, 10)
+		ctx.fillStyle = "#a8802c"; ctx.fillRect(cx0 - 5, baseY + 4, 10, 10)
 		ctx.fillStyle = gold2.call(baseY - 2, baseY + 8); ell(cx0, baseY + 3, 32, 7)
 		ctx.strokeStyle = "#d9a940"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx0 + 38, baseY + 3, 7, 0, 7); ctx.stroke()
 		ctx.fillStyle = "#efe5c8"; ell(cx0, baseY + 1, 15 + 13 * (1 - hpk), 4)
 		if gh > ch:
 			ctx.fillStyle = rgba(244, 236, 214, 0.3); ctx.fillRect(cx0 - cw / 2, baseY - gh, cw, gh - ch)
 		var wg2 = ctx.createLinearGradient(cx0 - cw / 2, 0, cx0 + cw / 2, 0); wg2.addColorStop(0, "#bba67a"); wg2.addColorStop(0.4, "#f6efdb"); wg2.addColorStop(1, "#9c8a60")
-		ctx.fillStyle = "#e8c9b0" if low else wg2; ctx.fillRect(cx0 - cw / 2, top, cw, baseY - top)
+		ctx.fillStyle = "#e8c9b0" if low else wg2; ctx.fillRect(cx0 - cw / 2, top, cw, baseY - top + 6)
+		ctx.fillStyle = gold2.call(baseY - 2, baseY + 11); ctx.beginPath(); ctx.moveTo(cx0 - 32, baseY + 3)  # front lip of the holder
+		ctx.quadraticCurveTo(cx0, baseY - 3, cx0 + 32, baseY + 3); ctx.ellipse(cx0, baseY + 3, 32, 7, 0, 0, PI); ctx.closePath(); ctx.fill()
+		ctx.strokeStyle = "#fff1b8"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx0 - 31, baseY + 3); ctx.quadraticCurveTo(cx0, baseY - 3, cx0 + 31, baseY + 3); ctx.stroke()
 		ctx.fillStyle = "#fbf6e8"; ell(cx0, top, cw / 2, 3.5)
 		ctx.fillStyle = "#e6dcc0"; ell(cx0, top + 0.5, cw / 2 - 4, 2)
 		ctx.fillStyle = "#f6efdb"
@@ -853,15 +988,20 @@ func hud() -> void:
 		var nx = sx + sw * sk
 		ctx.fillStyle = "#efe3c4"; ctx.beginPath(); ctx.moveTo(nx + 10, sy); ctx.lineTo(nx - 2, sy - 6); ctx.lineTo(nx - 2, sy + 6); ctx.closePath(); ctx.fill()
 		ctx.strokeStyle = "#2a1d12"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(nx + 9, sy); ctx.lineTo(nx, sy); ctx.stroke()
+	if P.stBlink > 0:
+		# not enough stamina for the ability: flash the bar red and mark the required amount
+		var on = fposmod(P.stBlink * 3.5, 1.0) < 0.55
+		var fade = clampf(P.stBlink / 0.3, 0, 1)
+		if on:
+			ctx.save(); ctx.globalAlpha = 0.6 * fade; rough(sx, sy - 5, sw, 10, 31, 1.8); ctx.fillStyle = "#d8281c"; ctx.fill(); ctx.restore()
+		ctx.save(); ctx.globalAlpha = fade; ctx.fillStyle = "#ff5a3a"; ctx.fillRect(sx + sw * AB_COST - 1, sy - 8, 2.5, 16); ctx.restore()
 	for i in range(P.maxFlasks): vial(tx + 12 + i * 26, sy + 30, i < P.flasks, 0.85)
-	inkTxt("Q", tx + 12 + P.maxFlasks * 26 + 6, sy + 33, 15, "#8a7a5a", "left")
+	inkTxt("E", tx + 12 + P.maxFlasks * 26 + 6, sy + 33, 15, "#8a7a5a", "left")
+	abilityIcon(tx + 12 + P.maxFlasks * 26 + 44, sy + 30)
 	parchment(VW - 214, 16, 190, 58, 5)
 	inkTxt(playerName, VW - 119, 36, 19, INK, "center", 1)
-	inkTxt("%s  ·  Kapitel %s" % [fmt(time), ROMAN[level]], VW - 119, 58, 15, "#5a4632")
-	parchment(VW - 196, VH - 74, 168, 50, 9)
-	ctx.fillStyle = "#1a1430"; inkDrop(VW - 170, VH - 50, 8); ctx.fill()
-	ctx.fillStyle = rgba(255, 255, 255, 0.4); circ(VW - 172, VH - 49, 2)
-	inkTxt(str(P.bits), VW - 46, VH - 48, 24, INK, "right")
+	inkTxt("Prolog" if level == TUTORIAL else "%s  ·  Kapitel %s" % [fmt(time), ROMAN[level]], VW - 119, 58, 15, "#5a4632")
+	drawCharges(122.0, 104.0)
 	if not bossDead and boss.st != "dormant":
 		var w = 720.0; var bx = (VW - w) / 2; var by = VH - 52.0; var k = clampf(boss.hp / boss.maxHp, 0, 1)
 		ctx.setfont(18); ctx.spacing = 1.0
@@ -888,9 +1028,176 @@ func hud() -> void:
 		ctx.fillStyle = brass(-14, 14); ctx.beginPath(); ctx.moveTo(-12, 24); ctx.quadraticCurveTo(-10, 4, 0, 2); ctx.quadraticCurveTo(10, 4, 12, 24); ctx.closePath(); ctx.fill()
 		ctx.fillStyle = "#3a2810"; ctx.fillRect(-13, 22, 26, 3); circ(0, 27, 3); ctx.fillRect(-2, -2, 4, 5)
 		ctx.restore()
-	if time < 12:
+	if time < 12 and level != TUTORIAL:
 		parchment(VW / 2 - 500, VH - 128, 1000, 36, 13, 0.85)
-		inkTxt("A/D laufen · LEERTASTE springen · Maus zielt · Klick schlagen · SHIFT Dash · Q heilen · R R Neustart", VW / 2, VH - 110, 16, INK)
+		inkTxt("A/D laufen · LEERTASTE springen · Maus zielt · Klick schlagen · K Spezial · Q Fähigkeit · SHIFT Dash · E heilen", VW / 2, VH - 110, 16, INK)
+
+func abilityIcon(x, y) -> void:
+	var knight = P.char != "tint"
+	var r = 15.0
+	if P.abDeny > 0: x += sin(stateT * 70) * 3 * (P.abDeny / 0.4)
+	var charging = P.act != null and P.act.type == "charge"
+	var ready = P.abCd <= 0 and not charging
+	var col = rgba(255, 120, 40) if knight else rgba(110, 140, 255)
+	if ready:
+		ctx.save(); ctx.globalCompositeOperation = "lighter"; glowAt(x, y, 30, Color(col.r, col.g, col.b, 0.22 + sin(stateT * 3) * 0.06)); ctx.restore()
+	ctx.fillStyle = rgba(10, 8, 14, 0.8); circ(x, y, r)
+	ctx.save(); ctx.globalAlpha = 1.0 if (ready or P.buffT > 0 or charging) else 0.45
+	if knight:
+		for fl in [[7.0, 15.0, "#ff6a1a"], [4.5, 10.0, "#ffb347"], [2.4, 6.0, "#fff0c0"]]:
+			var w = fl[0]; var h = fl[1]; var by = y + 7
+			ctx.fillStyle = fl[2]; ctx.beginPath(); ctx.moveTo(x - w, by); ctx.quadraticCurveTo(x - w * 1.1, by - h * 0.55, x + sin(stateT * 6) * 1.2, by - h); ctx.quadraticCurveTo(x + w * 1.1, by - h * 0.55, x + w, by); ctx.arc(x, by, w, 0, PI); ctx.fill()
+	else:
+		ctx.fillStyle = "#1a2350"; inkDrop(x, y + 2, 6.5); ctx.fill()
+		ctx.fillStyle = rgba(150, 175, 255, 0.85); circ(x + 2.2, y + 1, 1.6)
+	ctx.restore()
+	ctx.strokeStyle = "#8a6a2a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke()
+	if charging:
+		ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r + 3, -PI / 2, -PI / 2 + TAU * clampf(P.act.t / P.act.dur, 0, 1)); ctx.stroke()
+	elif P.buffT > 0:
+		ctx.save(); ctx.globalCompositeOperation = "lighter"; glowAt(x, y, 34, Color(col.r, col.g, col.b, 0.35)); ctx.restore()
+		ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r + 3, -PI / 2, -PI / 2 + TAU * (P.buffT / AB_DUR)); ctx.stroke()
+	elif P.abCd > 0:
+		ctx.fillStyle = rgba(0, 0, 0, 0.55); ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r - 1, -PI / 2, -PI / 2 + TAU * (P.abCd / AB_CD)); ctx.closePath(); ctx.fill()
+		txt(str(ceili(P.abCd)), x, y + 1, 14, "#efe3c4")
+	inkTxt("Q", x + r + 8, y + 3, 15, "#8a7a5a", "left")
+
+func starPath(x, y, r) -> void:
+	ctx.beginPath()
+	for i in range(8):
+		var a = -PI / 2 + i * PI / 4
+		var d = r if i % 2 == 0 else r * 0.36
+		if i == 0: ctx.moveTo(x + cos(a) * d, y + sin(a) * d)
+		else: ctx.lineTo(x + cos(a) * d, y + sin(a) * d)
+	ctx.closePath()
+# mana as a bar in the style of the stamina stroke: one segment per possible strong attack
+func drawCharges(x, y) -> void:
+	var n = maxCharges(); var w = 240.0; var gap = 7.0
+	var seg = (w - gap * (n - 1)) / n
+	var flash = P.manaFlash > 0 and int(P.manaFlash * 10) % 2 == 0
+	for i in range(n):
+		var sx = x + i * (seg + gap)
+		rough(sx - 2, y - 2, seg + 4, 14, 90 + i, 1.4); ctx.fillStyle = "#c9603a" if flash else rgba(10, 12, 24, 0.85); ctx.fill()
+		ctx.strokeStyle = "#e0764a" if flash else rgba(217, 190, 140, 0.55); ctx.lineWidth = 1.2; ctx.stroke()
+		if i < P.mana:
+			rough(sx, y, seg, 10, 41 + i * 3, 1.5)
+			var g = ctx.createLinearGradient(0, y, 0, y + 10); g.addColorStop(0, "#a8e4ff"); g.addColorStop(1, "#2a62d0")
+			ctx.fillStyle = g; ctx.fill()
+			ctx.fillStyle = rgba(240, 250, 255, 0.8); ctx.fillRect(sx + 5, y + 2, seg - 10, 1.5)
+		else:
+			ctx.save(); ctx.globalAlpha = 0.18; rough(sx, y + 2, seg, 6, 41 + i * 3, 1.2); ctx.fillStyle = "#9fc4ff"; ctx.fill(); ctx.restore()
+	if P.mana > 0: glowAt(x + P.mana * (seg + gap) - gap, y + 5, 18, rgba(90, 180, 255, 0.4))
+
+func tongue(x, base, w, h, lean, col) -> void:
+	ctx.beginPath(); ctx.moveTo(x - w, base)
+	ctx.quadraticCurveTo(x - w * 1.2, base - h * 0.55, x + lean, base - h)
+	ctx.quadraticCurveTo(x + w * 1.2, base - h * 0.55, x + w, base)
+	ctx.arc(x, base, w, 0, PI); ctx.fillStyle = col; ctx.fill()
+func flames(x, base, size, t, alpha) -> void:
+	tongue(x, base, size, size * 3.0, sin(t * 17) * size * 0.5, rgba(255, 80, 20, 0.55 * alpha))
+	tongue(x, base, size * 0.72, size * 2.2, sin(t * 21 + 1) * size * 0.4, rgba(255, 140, 40, 0.8 * alpha))
+	tongue(x, base, size * 0.42, size * 1.3, sin(t * 26 + 2) * size * 0.25, rgba(255, 220, 120, 0.9 * alpha))
+# the floor fire of Morgrim's slam: a burning front with a short trail dying out behind it
+func drawWaves() -> void:
+	if classic: return
+	ctx.save(); ctx.globalCompositeOperation = "lighter"
+	for s in shots:
+		if s.k != "wave": continue
+		var d = signf(s.vx); var mid = s.x + s.w / 2; var base = s.y + s.h - 6
+		var x = mid - cam.x
+		if x < -200 or x > VW + 200: continue
+		var al = clampf(s.life / 0.3, 0, 1)
+		for k in range(5, 0, -1):
+			var tx = mid - d * k * 24.0
+			if (tx - s.from) * d < 0: continue  # nothing burns behind the point of impact
+			flames(tx - cam.x, base, 11.0 - k * 1.5, stateT + k * 1.7, al * (1.0 - k * 0.15))
+		glowAt(x, base - 12, 62, rgba(255, 120, 30, 0.5 * al))
+		ctx.fillStyle = rgba(255, 150, 50, 0.55 * al); ctx.fillRect(x - 24, base + 2, 48, 4)
+		flames(x - d * 9, base, 13.0, stateT * 1.1 + 2.0, al)
+		flames(x + d * 7, base, 17.0, stateT * 1.3, al)
+	ctx.restore()
+
+func drawBlasts() -> void:
+	ctx.save(); ctx.globalCompositeOperation = "lighter"
+	for f in blasts:
+		if f.delay > 0: continue
+		var al = clampf(f.t / 0.35, 0, 1); var grow = clampf((0.6 - f.t) / 0.12, 0.35, 1.0)
+		var x = f.p.x - cam.x
+		glowAt(x, f.p.y, 95 * grow, rgba(255, 130, 40, 0.55 * al))
+		for k in [[-34, 20.0], [0, 34.0], [32, 22.0]]:
+			flames(x + k[0] * grow, f.p.y + 24, k[1] * grow, stateT + k[0], al)
+	var all = enemies + [boss] if not bossDead else enemies
+	for e in all:
+		if e.burn > 0:
+			for i in range(3):
+				flames(e.x - cam.x + e.w * (0.2 + 0.3 * i), e.y + e.h * (0.75 - 0.18 * (i % 2)), minf(e.w * 0.14, 12.0), stateT + i, clampf(e.burn, 0, 1))
+	var A = P.act
+	if state == "play" and CH().element == "fire" and A != null and A.type == "atk" and A.heavy and A.t < A.wind:  # charging: the blade catches fire
+		var s = shoulder()
+		var o = Vector2(s.x - cam.x, s.y)
+		var tip = o + Vector2(cos(P.swAng), sin(P.swAng)) * 78.0
+		for i in range(3):
+			var q = o.lerp(tip, 0.4 + 0.3 * i)
+			flames(q.x, q.y + 4, 5 + 3.0 * i, stateT + i, A.t / A.wind)
+		glowAt(tip.x, tip.y, 55, rgba(255, 130, 40, 0.7 * A.t / A.wind))
+	ctx.restore()
+
+# a fat brush stroke: violet rim, black ink core, dry bristle streaks, splatter and a heavy head
+func drawStrokes() -> void:
+	for k in strokes:
+		var al = 1.0 if not k.done else clampf(k.t / 0.45, 0, 1)
+		var o = Vector2(k.o.x - cam.x, k.o.y); var side = k.dir.orthogonal()
+		var n = maxi(2, ceili(k.len / 26.0))
+		var mids = []; var halves = []
+		for i in range(n + 1):
+			var q = float(i) / n
+			var wob = (hsh(k.seed, i) - 0.5) * 10.0
+			mids.append(o + k.dir * (k.len * q) + side * (sin(q * 7.0 + k.seed) * 5.0 + wob * 0.5))
+			halves.append((8.0 + STROKE_WIDTH * 0.36 * pow(q, 0.6) + wob * 0.8) * (0.6 + 0.4 * al))
+		for layer in [[1.0, 7.0, rgba(122, 96, 255, 0.85 * al)], [1.0, 0.0, rgba(13, 9, 42, 0.96 * al)]]:
+			ctx.fillStyle = layer[2]
+			for i in range(n):
+				var a = mids[i]; var b = mids[i + 1]
+				var ha = halves[i] * layer[0] + layer[1]; var hb = halves[i + 1] * layer[0] + layer[1]
+				ctx.beginPath()
+				ctx.moveTo(a.x + side.x * ha, a.y + side.y * ha); ctx.lineTo(b.x + side.x * hb, b.y + side.y * hb)
+				ctx.lineTo(b.x - side.x * hb, b.y - side.y * hb); ctx.lineTo(a.x - side.x * ha, a.y - side.y * ha)
+				ctx.closePath(); ctx.fill()
+			var tip = mids[n]; ctx.dot(tip.x, tip.y, halves[n] + layer[1] + 3)
+		ctx.strokeStyle = rgba(120, 100, 230, 0.55 * al); ctx.lineWidth = 2
+		for lane in [-0.55, -0.1, 0.4]:
+			ctx.beginPath()
+			for i in range(1, n + 1):
+				var p = mids[i] + side * halves[i] * lane
+				if i == 1: ctx.moveTo(p.x, p.y)
+				else: ctx.lineTo(p.x, p.y)
+			ctx.stroke()
+		for i in range(14):  # splatter and drips
+			var q = hsh(k.seed + 3, i)
+			var at = o + k.dir * (k.len * q) + side * (hsh(i, k.seed) - 0.5) * STROKE_WIDTH * 1.7
+			ctx.fillStyle = rgba(34, 22, 96, 0.9 * al); ctx.dot(at.x, at.y + (1 - al) * 22, 2.0 + hsh(k.seed, i + 40) * 4.5)
+		ctx.save(); ctx.globalCompositeOperation = "lighter"
+		glowAt(mids[n].x, mids[n].y, 62, rgba(120, 90, 255, 0.5 * al))
+		ctx.restore()
+
+# slowed foes drip with ink; the charging blade gathers droplets
+func drawInkMarks() -> void:
+	var all = enemies + [boss] if not bossDead else enemies
+	for e in all:
+		if e.slow > 0:
+			for i in range(5):
+				var ph = fposmod(stateT * 1.3 + i * 0.2, 1.0)
+				ctx.fillStyle = rgba(96, 70, 220, (1 - ph) * clampf(e.slow, 0, 1))
+				ctx.dot(e.x - cam.x + e.w * (0.12 + 0.19 * i), e.y + e.h * 0.35 + ph * e.h * 0.65, 2.6 + (1 - ph) * 2.0)
+	var A = P.act
+	if state == "play" and CH().element == "ink" and A != null and A.type == "atk" and A.heavy and A.t < A.wind:
+		var s = shoulder()
+		var tip = Vector2(s.x - cam.x, s.y) + Vector2(cos(P.swAng), sin(P.swAng)) * 74.0
+		var g = A.t / A.wind
+		for i in range(7):
+			var an = i * TAU / 7 + stateT * 11
+			ctx.fillStyle = rgba(110, 84, 240, 0.9); ctx.dot(tip.x + cos(an) * 26 * (1 - g * 0.7), tip.y + sin(an) * 26 * (1 - g * 0.7), 3.6)
+		ctx.fillStyle = rgba(13, 9, 42, 0.95); ctx.dot(tip.x, tip.y, 4 + 9 * g)
 
 func inkStroke(cx, cy, w, h, seed, col) -> void:
 	ctx.fillStyle = col
@@ -903,6 +1210,21 @@ func drawBanner(text, col, alpha, size := 64) -> void:
 	ctx.save(); ctx.globalAlpha = alpha
 	inkStroke(VW / 2.0, VH / 2.0, minf(VW - 80, text.length() * size * 0.62 + 200), size * 1.9, text.length(), rgba(8, 6, 12, 0.88))
 	txt(text, VW / 2.0, VH / 2.0, size, col, "center", 6, Color(col))
+	ctx.restore()
+
+func drawTitleLogo() -> void:
+	# school crest in the top-left corner of the title screen, fading in with a warm candle glow
+	var a = clampf(stateT * 1.5, 0, 1)
+	var cx = 100.0; var cy = 96.0
+	var w = 140.0; var h = w * LOGO_H / LOGO_W
+	var sc = screen_scale()
+	var x0 = roundf((cx - w / 2) * sc) / sc; var y0 = roundf((cy - h / 2) * sc) / sc  # land on whole screen pixels
+	ctx.save(); ctx.globalAlpha = a
+	ctx.save(); ctx.globalCompositeOperation = "lighter"
+	glowAt(cx, cy, 110, rgba(230, 170, 90, 0.16 + sin(stateT * 2.0) * 0.03))
+	ctx.restore()
+	var lt = logoTex(w)
+	if lt.is_valid(): ctx.image(lt, Rect2(x0, y0, w, h))
 	ctx.restore()
 
 func drawBoard(x, y, w, n, hl) -> void:
@@ -943,18 +1265,20 @@ func drawCharCard(i) -> void:
 	glowAt(px + pw / 2, py + ph / 2 - 10, 110, rgba(255, 200, 90, 0.22) if c.id == "tint" else rgba(255, 160, 70, 0.3))
 	ctx.fillStyle = "#1a1612"; ctx.fillRect(px, py + ph - 22, pw, 22)
 	ctx.save(); ctx.beginPath(); ctx.rect(px, py, pw, ph); ctx.clip()
-	previewChar(c.id, px + pw / 2 - 20, py + ph - 22, 2.2, sel)
+	previewChar(c.id, px + pw / 2 - 20, py + ph - 22, 2.0, sel)
 	ctx.restore()
-	for k in range(c.desc.size()): inkTxt(c.desc[k], r.x + r.w / 2, r.y + 310 + k * 22, 16, INK)
+	for k in range(c.desc.size()): inkTxt(c.desc[k], r.x + r.w / 2, r.y + 296 + k * 20, 16, INK)
+	inkTxt("Q · " + c.ability, r.x + r.w / 2, r.y + 338, 16, RED_INK, "center", 1)
+	inkTxt(c.abDesc, r.x + r.w / 2, r.y + 356, 13, "#5a4632")
 	for k in range(c.stats.size()):
-		var yy = r.y + 368 + k * 22
+		var yy = r.y + 380 + k * 19
 		inkTxt(c.stats[k][0], r.x + 80, yy, 15, "#5a4632", "left")
 		for d in range(3):
 			ctx.fillStyle = RED_INK if d < c.stats[k][1] else rgba(42, 29, 18, 0.18); circ(r.x + 220 + d * 22, yy, 7)
 	ctx.restore()
 func previewChar(id, x, feetY, sc, active) -> void:
 	var fake = {"x": -12.0, "y": -38.0, "w": 24.0, "h": 38.0, "vx": 0.0, "vy": 0.0, "face": 1.0, "ground": true, "act": null, "inv": 0.0, "ghosts": [], "trail": 0, "run": 0.0,
-		"hp": 100.0, "maxHp": 100.0, "swAng": (-0.5 + sin(stateT * 2) * 0.9) if active else 0.9, "swPrev": 0.9}
+		"hp": 100.0, "maxHp": 100.0, "swAng": (-0.7 + sin(stateT * 2) * 0.15) if active else -0.7, "swPrev": 0.9}
 	var n = EYES.size()
 	ctx.save(); ctx.translate(x, feetY); ctx.scale(sc, sc)
 	if id == "tint": drawTintling(fake, 0.0, stateT)
@@ -969,37 +1293,40 @@ func render_frame() -> void:
 	ctx = cvW
 	var sh = Vector2(rnd(-shake, shake) * 0.6, rnd(-shake, shake) * 0.6) if shake > 0 else Vector2.ZERO
 	RenderingServer.canvas_item_set_transform(world_root, Transform2D(0.0, sh))
-	drawSky()
-	if not "nolayers" in dbg:
-		drawLayer("far", 0.12); drawLayer("mid", 0.3)
-	drawRays()
 	var TH = THEMES[LEVELS[level].theme]
-	drawLayer("lib" if TH.lib else "near", 0.55)
-	if TH.tint != null:
-		ctx.fillStyle = TH.tint; ctx.fillRect(0, 0, VW, VH)
+	drawSky()
+	drawLayer("far", 0.12)
+	if old_bg:
+		drawLayer("mid", 0.3)
+		drawRays()
+		drawLayer("lib" if TH.lib else "near", 0.55)
+		if TH.tint != null:
+			ctx.fillStyle = TH.tint; ctx.fillRect(0, 0, VW, VH)
+	else:
+		drawWall()
 	drawBanners()
 	for t in torches: drawTorch(t)
 	for s in shrines: drawShrine(s)
 	drawDoor()
 	var sx = maxi(0, floori(cam.x)); var sw = mini(VW + 2, int(COLS * T) - sx)
-	ctx.image(lvl_vp.get_texture().get_rid(), Rect2(sx - cam.x, 0, sw, VH), Rect2(sx, 0, sw, VH))
+	var k_lvl = Vector2(lvl_vp.size) / Vector2(lvl_vp.size_2d_override)
+	ctx.image(lvl_vp.get_texture().get_rid(), Rect2(sx - cam.x, 0, sw, VH), Rect2(sx * k_lvl.x, 0, sw * k_lvl.x, VH * k_lvl.y))
 	for k in CANDLES: drawCandle(k)
-	for b in pickups:
-		var x = b.x + 8 - cam.x; var y = b.y + 8 + sin(b.ph * 2.5) * 4
-		ctx.fillStyle = "#e6f3ff"; circ(x, y, 3); eye(x, y, 26, rgba(140, 200, 255, 0.55))
-	if stain != null:
-		var x2 = stain.x - cam.x; var p = 0.6 + sin(stateT * 4) * 0.3
-		ctx.fillStyle = "#060810"; ell(x2, stain.y + 6, 22, 6); eye(x2, stain.y - 6, 50 * p + 20, rgba(120, 190, 255, 0.5 * p))
-	drawBoss(boss)
-	for e in enemies: drawEnemy(e)
+	for b in pickups: drawPickup(b)
+	ctx.tint = slowTint(boss); drawBoss(boss)
+	for e in enemies:
+		ctx.tint = slowTint(e); drawEnemy(e)
+	ctx.tint = Color.WHITE
 	drawPlayer()
 	drawShots()
+	drawInk()
 	var it = ctx._item()
 	for p in parts:
 		if not p.add:
 			var pc = ctx._pc(p.c)
 			RenderingServer.canvas_item_add_rect(it, Rect2(p.x - cam.x - p.r / 2, p.y - p.r / 2, p.r, p.r), Color(pc.r, pc.g, pc.b, clampf(p.l / p.m, 0, 1)))
 	drawGate()
+	drawBarriers()
 
 	lights_n = 0; lights_arr.clear(); lights_col.clear()
 	addlight(P.x + P.w / 2 - cam.x, P.y + 10, 400.0, 0.95, null)
@@ -1010,6 +1337,14 @@ func render_frame() -> void:
 	for s in shrines: addlight(s.x + 24 - cam.x, s.y - 76, 300.0 if s.lit else 90.0, 1.0 if s.lit else 0.4, rgba(255, 150, 60, 0.4) if s.lit else null)
 	if bossDead and not exitDoor.is_empty(): addlight(exitDoor.x + exitDoor.w / 2 - cam.x, exitDoor.y + 80, 360.0, 1.0, rgba(255, 230, 170, 0.4))
 	for e in EYES: addlight(e.x, e.y, e.r * 2.2, 0.5, null)
+	if not old_bg:
+		for wx in wall_windows: addlight(wx - cam.x, 300.0, 230.0, 0.75, null)  # moonlit windows
+	for f in blasts:
+		if f.delay <= 0: addlight(f.p.x - cam.x, f.p.y, 230.0, clampf(f.t / 0.4, 0, 1), rgba(255, 130, 40, 0.4))
+	for k in strokes:
+		for q in [0.2, 0.6, 1.0]:
+			var sp = k.o + k.dir * (k.len * q)
+			addlight(sp.x - cam.x, sp.y, 170.0, clampf(k.t / 0.45, 0, 1), rgba(110, 90, 255, 0.28))
 	if not "nolight" in dbg: lighting()
 
 	ctx.save(); ctx.globalCompositeOperation = "lighter"
@@ -1026,12 +1361,15 @@ func render_frame() -> void:
 	for a in ash:
 		RenderingServer.canvas_item_add_rect(it, Rect2(a.x, a.y, a.r, a.r), ac)
 	ctx.restore()
+	drawBlasts()
+	drawWaves()
+	drawStrokes(); drawInkMarks()  # ink is dark: drawn normally, not additively
 	for i in range(8):
 		var fx = fposmod(i * 290 - cam.x * 1.1 + stateT * (14 + i * 3), VW + 500) - 250
 		ctx.glowE(fx, 640 + sin(stateT * 0.5 + i) * 8, 260, 46, rgba(150, 165, 195, 0.12))
 	for i in range(12):
 		var wx = 500 + i * 1150; var x3 = wx - cam.x * 1.35
-		if x3 < -140 or x3 > VW + 40 or cam.x > (GATE_COL - 8) * T: continue
+		if not old_bg or x3 < -140 or x3 > VW + 40 or cam.x > (GATE_COL - 8) * T: continue
 		ctx.fillStyle = rgba(2, 2, 4, 0.6); ctx.fillRect(x3, 0, 60, VH); ctx.fillRect(x3 - 10, VH - 50, 80, 50); ctx.fillRect(x3 - 8, 0, 76, 26)
 
 	ctx = cvU
@@ -1042,6 +1380,7 @@ func render_frame() -> void:
 	if not "nograin" in dbg: ctx.tiled(grain_tex.get_rid(), Rect2(-256 + rnd(0, 256), -256 + rnd(0, 256), VW + 512, VH + 512), Color(1, 1, 1, 0.04))
 
 	if state == "play":
+		drawSigns()
 		playerMsg(); hud()
 		if bannerT > 0: drawBanner(bannerText, bannerCol, clampf(minf(bannerT, 3.2 - bannerT) * 2, 0, 1))
 		if boss.st == "intro": drawBanner(BOSSDEF[boss.kind].title, "#e8dcc0", clampf(minf(boss.stT, 2.2 - boss.stT) * 2, 0, 1), 72)
@@ -1049,20 +1388,21 @@ func render_frame() -> void:
 	elif state == "levelclear":
 		hud()
 		ctx.fillStyle = rgba(0, 0, 0, minf(0.55, stateT * 0.4)); ctx.fillRect(0, 0, VW, VH)
-		drawBanner("KAPITEL %s ABGESCHLOSSEN" % ROMAN[level], "#e6c47a", clampf(minf(stateT * 1.5, (2.8 - stateT) * 2), 0, 1), 56)
+		drawBanner("%s ABGESCHLOSSEN" % chapterName(level), "#e6c47a", clampf(minf(stateT * 1.5, (2.8 - stateT) * 2), 0, 1), 56)
 	elif state == "dead":
 		if resetArm > 0: prompt(VW / 2.0, 110, "Neustart?  Nochmal R drücken")
 		ctx.fillStyle = rgba(0, 0, 0, minf(0.6, stateT * 0.4)); ctx.fillRect(0, 0, VW, VH)
 		drawBanner("ERLOSCHEN", "#a3201c", clampf(stateT * 0.8, 0, 1) * clampf((3.6 - stateT) * 2, 0, 1), 96)
 	elif state == "title":
 		ctx.fillStyle = rgba(0, 0, 0, 0.5); ctx.fillRect(0, 0, VW, VH)
+		drawTitleLogo()
 		txt("TINTLING", VW / 2.0, 150, 110, "#efe3c4", "center", 18, Color("#e6c47a"))
 		txt("— Asche der stillen Hallen —", VW / 2.0, 232, 28, "#b8a47a", "center", 3)
-		var rows = [["A / D  ·  ← →", "laufen"], ["LEERTASTE", "springen"], ["Maus", "Sense zielt auf den Zeiger"], ["Klick  ·  J", "leichter Schlag"], ["Rechtsklick  ·  K", "schwerer Schlag"],
-			["SHIFT", "Dash (unverwundbar)"], ["Q", "Heiltrank"], ["W  ·  ↑", "an der Laterne rasten"], ["nach unten schlagen", "in der Luft: hochfedern"], ["R, R", "Neustart (2× drücken)"]]
+		var rows = [["A / D  ·  ← →", "laufen"], ["LEERTASTE", "springen"], ["Maus", "Sense zielt auf den Zeiger"], ["Klick  ·  J", "leichter Schlag"], ["Rechtsklick  ·  K", "Spezialschlag (blauer Stern)"],
+			["SHIFT", "Dash (unverwundbar)"], ["E", "Heiltrank"], ["Q", "Fähigkeit (Glut / Tinte)"], ["W  ·  ↑", "an der Laterne rasten"], ["nach unten schlagen", "in der Luft: hochfedern"], ["R, R", "Neustart (2× drücken)"]]
 		for i in range(rows.size()):
-			txt(rows[i][0], 400 - 16, 300 + i * 30, 18, "#e6c47a", "right"); txt(rows[i][1], 400 + 10, 300 + i * 30, 18, "#d8ccb0", "left")
-		drawBoard(780, 280, 430, 10, -1)
+			txt(rows[i][0], VW / 2.0 - 256, 300 + i * 30, 18, "#e6c47a", "right"); txt(rows[i][1], VW / 2.0 - 230, 300 + i * 30, 18, "#d8ccb0", "left")
+		drawBoard(VW / 2.0 + 140, 280, 430, 10, -1)
 		if (Time.get_ticks_msec() / 700) % 2 == 1: txt("Drücke eine Taste", VW / 2.0, 668, 28, "#efe3c4", "center", 4)
 	elif state == "char":
 		ctx.fillStyle = rgba(0, 0, 0, 0.6); ctx.fillRect(0, 0, VW, VH)
